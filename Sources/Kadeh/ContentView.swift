@@ -47,7 +47,7 @@ struct ContentView: View {
                                        description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
             }
         }
-        .frame(minWidth: 1040, minHeight: 400)
+        .frame(minWidth: 1130, minHeight: 400)
         .alert("Yeni bottle", isPresented: $askingName) {
             TextField("İsim", text: $newName)
             Button("Oluştur") { create(newName) }
@@ -137,12 +137,15 @@ private struct BottleView: View {
                 }
                 .disabled(stopping || !store.busy.contains(bottle.name))
                 Spacer()
-                Toggle("DXMT", isOn: .init(get: { bottle.usesDXMT }, set: setDXMT))
-                    .disabled(store.busy.contains(bottle.name))
-                    .help("DirectX 10 ve 11 oyunlarını Mac'in ekran kartına (Metal) çevirir. Değiştirmek için önce programları kapat.")
+                Picker("Çevirmen", selection: .init(get: { bottle.graphics }, set: setGraphics)) {
+                    ForEach(Graphics.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .fixedSize()
+                .disabled(store.busy.contains(bottle.name))
+                .help("Oyunların DirectX çizimlerini Mac'in ekran kartına çevirir. DXMT açık kaynak, D3DMetal Apple'ın. Biri bir oyunda sorun çıkarırsa ötekini dene. Değiştirmek için önce programları kapat.")
                 Toggle("FPS", isOn: $showsFPS)
                     .onChange(of: showsFPS, initial: true) { store.showsFPS = showsFPS }
-                    .help("Oyunun köşesinde kare hızını gösterir. DXMT ile çalışan oyunlarda, sonraki açılışta geçerli olur. Steam açıksa kapatıp aç.")
+                    .help("Oyunun köşesinde kare hızını gösterir. DXMT veya D3DMetal ile çalışan oyunlarda, sonraki açılışta geçerli olur. Steam açıksa kapatıp aç.")
                 Toggle("Ayrıntılı log", isOn: $verbose)
                     .help("Sorun ararken aç. Programları yavaşlatabilir; sonraki çalıştırmada geçerli olur.")
             }
@@ -206,8 +209,8 @@ private struct BottleView: View {
         }
     }
 
-    private func setDXMT(_ on: Bool) {
-        do { try store.setDXMT(on, for: bottle) } catch { self.error = error.localizedDescription }
+    private func setGraphics(_ graphics: Graphics) {
+        do { try store.setGraphics(graphics, for: bottle) } catch { self.error = error.localizedDescription }
     }
 
     private func start(_ launch: () throws -> Run) {

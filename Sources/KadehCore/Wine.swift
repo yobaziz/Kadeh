@@ -1,16 +1,29 @@
 import Foundation
 
+/// DirectX oyunlarını Mac'in ekran kartına (Metal) kim çevirsin?
+public enum Graphics: String, CaseIterable, Sendable {
+    /// Yalnızca Wine'ın kendisi. DirectX 10/11 oyunları açılmaz.
+    case off = "Kapalı"
+    /// Açık kaynak çevirmen.
+    case dxmt = "DXMT"
+    /// Apple'ın çevirmeni; 64 bit oyunlarda. Steam arayüzü ve 32 bit oyunlar yine DXMT'yi kullanır.
+    case d3dMetal = "D3DMetal"
+}
+
 /// Uygulamanın kullandığı klasörler.
 public struct Paths: Sendable {
     public let wine: URL
     /// DXMT'li ikinci Wine kopyası (scripts/setup-dxmt.sh hazırlar).
     public let dxmtWine: URL
+    /// D3DMetal'li üçüncü kopya (scripts/setup-d3dmetal.sh hazırlar).
+    public let d3dMetalWine: URL
     public let bottles: URL
     public let logs: URL
 
-    public init(wine: URL, dxmtWine: URL, bottles: URL, logs: URL) {
+    public init(wine: URL, dxmtWine: URL, d3dMetalWine: URL, bottles: URL, logs: URL) {
         self.wine = wine
         self.dxmtWine = dxmtWine
+        self.d3dMetalWine = d3dMetalWine
         self.bottles = bottles
         self.logs = logs
     }
@@ -21,6 +34,7 @@ public struct Paths: Sendable {
         return Paths(
             wine: root.appending(path: "Runtime/wine"),
             dxmtWine: root.appending(path: "Runtime/wine-dxmt"),
+            d3dMetalWine: root.appending(path: "Runtime/wine-d3dmetal"),
             bottles: root.appending(path: "Bottles"),
             logs: library.appending(path: "Logs/Kadeh")
         )
@@ -32,7 +46,13 @@ struct Wine: Sendable {
     let paths: Paths
 
     var loader: URL { paths.wine.appending(path: "bin/wine") }
-    var dxmtLoader: URL { paths.dxmtWine.appending(path: "bin/wine") }
+    func loader(for graphics: Graphics) -> URL {
+        switch graphics {
+        case .off: loader
+        case .dxmt: paths.dxmtWine.appending(path: "bin/wine")
+        case .d3dMetal: paths.d3dMetalWine.appending(path: "bin/wine")
+        }
+    }
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
     func environment(prefix: URL, verbose: Bool, fps: Bool = false) -> [String: String] {
@@ -54,16 +74,41 @@ struct Wine: Sendable {
         return env
     }
 
-    /// DXMT'nin yardımcı dosyası bottle'ın içinde de bulunmalı. DXMT kapalıyken zararsızdır.
-    func prepareDXMT(prefix: URL) throws {
+    /// Çevirmenlerin yardımcı dosyaları bottle'ın içinde de bulunmalı. Kullanılmadıklarında zararsızdırlar.
+    func prepare(_ graphics: Graphics, prefix: URL) throws {
+        guard graphics != .off else { return }
+        try copy(paths.dxmtWine.appending(path: "lib/wine/x86_64-windows/winemetal.dll"),
+                 to: prefix.appending(path: "drive_c/windows/system32/winemetal.dll"))
+        try copy(paths.dxmtWine.appending(path: "lib/wine/i386-windows/winemetal.dll"),
+                 to: prefix.appending(path: "drive_c/windows/syswow64/winemetal.dll"))
+        guard graphics == .d3dMetal else { return }
+        try copy(paths.d3dMetalWine.appending(path: "lib/wine/x86_64-windows/kadeh.dll"),
+                 to: prefix.appending(path: "drive_c/windows/system32/kadeh.dll"))
+    }
+
+    /// Steam arayüzü pencereyi başka bir sürece çizdirir; D3DMetal bunu bilmez, DXMT + köprü bilir.
+    /// Bu yüzden D3DMetal seçiliyken arayüzün klasörüne DXMT konur. DXMT'de gerek yok, eskimesin diye kaldırılır.
+    func prepareSteamInterface(_ graphics: Graphics, steam: URL) throws {
         let files = FileManager.default
-        for (arch, folder) in [("x86_64", "system32"), ("i386", "syswow64")] {
-            let source = paths.dxmtWine.appending(path: "lib/wine/\(arch)-windows/winemetal.dll")
-            let target = prefix.appending(path: "drive_c/windows/\(folder)/winemetal.dll")
-            guard !files.contentsEqual(atPath: source.path, andPath: target.path) else { continue }
-            try? files.removeItem(at: target)
-            try files.copyItem(at: source, to: target)
+        let cef = steam.appending(path: "bin/cef")
+        for folder in (try? files.contentsOfDirectory(at: cef, includingPropertiesForKeys: nil)) ?? []
+        where files.fileExists(atPath: folder.appending(path: "steamwebhelper.exe").path) {
+            for name in ["d3d11.dll", "dxgi.dll"] {
+                let target = folder.appending(path: name)
+                if graphics == .d3dMetal {
+                    try copy(paths.d3dMetalWine.appending(path: "lib/kadeh-steam/\(name)"), to: target)
+                } else if files.fileExists(atPath: target.path) {
+                    try files.removeItem(at: target)
+                }
+            }
         }
+    }
+
+    private func copy(_ source: URL, to target: URL) throws {
+        let files = FileManager.default
+        guard !files.contentsEqual(atPath: source.path, andPath: target.path) else { return }
+        try? files.removeItem(at: target)
+        try files.copyItem(at: source, to: target)
     }
 
     /// Süreci başlatır. Çıktı doğrudan log dosyasına gider; uygulama kapansa da Wine etkilenmez.

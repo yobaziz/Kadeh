@@ -8,7 +8,8 @@
 // görüntü bir CAContext ile dışarı verilir ve pencerenin sahibi olan Wine sürecine Wine'ın kendi
 // WM_MACDRV_CREATE_REMOTE_LAYER mesajı gönderilir; sahibi onu penceresinde gösterir.
 //
-// winemetal.so adıyla yüklenir, asıl DXMT kütüphanesini (winemetal-dxmt.so) aynen dışarı aktarır.
+// DXMT için: winemetal.so adıyla yüklenir, asıl DXMT kütüphanesini (winemetal-dxmt.so) aynen dışarı aktarır.
+// D3DMetal için: kadeh-kopru.so adıyla yüklenir; aynı tabloyu kullanır (tools/d3dmetal).
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -30,7 +31,8 @@ enum { kCreateRemoteLayer = 0x80001002, kReleaseRemoteLayer = 0x80001003 };
 @end
 
 // DXMT'nin beklediği düzen; "view" alanlarında bizim için pencere numarası (hwnd) taşınır.
-struct win_data { void *hwnd, *cocoa_window, *cocoa_view, *client_cocoa_view; };
+// D3DMetal'in kaydı daha uzundur (120 bayt), kalanını kullanmaz.
+struct win_data { void *hwnd, *cocoa_window, *cocoa_view, *client_cocoa_view; char rest[88]; };
 
 // Bu üç fonksiyon yalnızca Wine iş parçacığından çağrılabilir (ana kuyruktan değil).
 // Unix tarafındaki Wine fonksiyonları normal Mac çağrı düzenini kullanır (ms_abi değil).
@@ -357,16 +359,23 @@ static void release_metal_view(NSView *view) {
     });
 }
 
+// Bu üçünü yalnızca D3DMetal çağırır.
+static void init_display_devices(int force) {}
+static id<MTLDevice> create_metal_device(void) { return MTLCreateSystemDefaultDevice(); }
+static void release_metal_device(id<MTLDevice> device) { [device release]; }
+
 __attribute__((visibility("default"))) struct {
-    void *init_display_devices;
+    void (*init_display_devices)(int);
     struct win_data *(*get_win_data)(void *);
     void (*release_win_data)(struct win_data *);
-    void *get_cocoa_window, *create_metal_device, *release_metal_device;
+    void *get_cocoa_window;
+    id<MTLDevice> (*create_metal_device)(void);
+    void (*release_metal_device)(id<MTLDevice>);
     void *(*create_metal_view)(void *, id<MTLDevice>);
     void *(*get_metal_layer)(NSView *);
     void (*release_metal_view)(NSView *);
     void (*on_main_thread)(dispatch_block_t);
 } macdrv_functions = {
-    NULL, get_win_data, release_win_data, NULL, NULL, NULL,
+    init_display_devices, get_win_data, release_win_data, NULL, create_metal_device, release_metal_device,
     create_metal_view, get_metal_layer, release_metal_view, on_main,
 };

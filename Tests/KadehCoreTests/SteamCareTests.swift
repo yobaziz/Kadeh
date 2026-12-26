@@ -72,9 +72,12 @@ import Testing
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["KADEH_STEAM_KOK"] != nil), .timeLimit(.minutes(4)))
 func steamCareWithRealSteam() async throws {
     let root = URL(filePath: ProcessInfo.processInfo.environment["KADEH_STEAM_KOK"]!)
-    let store = BottleStore(paths: Paths(wine: Paths.standard.wine, dxmtWine: Paths.standard.dxmtWine,
+    let d3dMetal = ProcessInfo.processInfo.environment["KADEH_D3DMETAL"].map { URL(filePath: $0) } ?? Paths.standard.d3dMetalWine
+    let store = BottleStore(paths: Paths(wine: Paths.standard.wine, dxmtWine: Paths.standard.dxmtWine, d3dMetalWine: d3dMetal,
                                          bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs")))
     let bottle = try #require(store.bottles.first)
+    // KADEH_D3DMETAL verilirse aynı deneme D3DMetal seçiliyken yapılır.
+    try store.setGraphics(ProcessInfo.processInfo.environment["KADEH_D3DMETAL"] == nil ? .dxmt : .d3dMetal, for: bottle)
     let care = SteamCare(bottle: bottle.url)
     func openAndClose() async throws {
         let size = care.logSize

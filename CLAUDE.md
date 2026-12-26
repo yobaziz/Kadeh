@@ -6,6 +6,7 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 ## Komutlar
 - `scripts/setup-wine.sh` – Wine'ı uygulamanın klasörüne kopyalar (bir kez)
 - `scripts/setup-dxmt.sh` – DXMT 0.81'i indirir, köprüyü derler, ikinci Wine kopyasını hazırlar (kopru.m değişince de çalıştır)
+- `scripts/setup-d3dmetal.sh` – isteğe bağlı: D3DMetal'li kopya (setup-dxmt.sh'den **sonra**; kopru.m, tools/d3dmetal veya wine-dxmt değişince de çalıştır)
 - `scripts/build.sh` – `build/Kadeh.app` oluşturur
 - `swift test` – testler; gerçek Wine ile geçici klasörde çalışır, iki bottle paralel, yaklaşık 40 sn
 - `KADEH_ORNEK="$PWD/build/ornekler" swift test --filter ornekler` – elle deneme için çöken ve hata veren .exe üretir
@@ -51,6 +52,16 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Kullanıcının oyun içi sonuçları: Aviassembly 1080p ~20 fps, Pukey Goddess 1080p en düşük ayar ~60 fps. Yukarıdaki sabit sayılar menüdendir; Aviassembly'nin oyun içi yavaşlığının sebebi **bulunmadı** (çeviri katmanı mı, oyunun kendisi mi belli değil).
 - Karar: çözünürlük düşürmek yerine 1080p + düşük ayar tercih ediliyor.
 
+### D3DMetal (Apple'ın çevirmeni)
+- `scripts/setup-d3dmetal.sh` üçüncü Wine kopyasını (`Runtime/wine-d3dmetal`) hazırlar; temeli `wine-dxmt`, D3DMetal 3.0 Gcenx'in GPTK 3.0-3 paketinden. **Apple'ın lisansı: projeye koyma, dağıtma**, her Mac kendi indirir.
+- Bottle başına "Çevirmen" seçimi: Kapalı / DXMT / D3DMetal (`Graphics`, işaret dosyaları `.kadeh-dxmt`, `.kadeh-d3dmetal`). Varsayılan DXMT.
+- Ölçüm (26.12.2026, Aviassembly **menüsü**, 1080p, bütün efektler açık): D3DMetal 69-74, DXMT 41-42 fps. Fark DXMT'nin çiziminde; köprünün pencere ayarları (opak, sync) denendi, etkisi yok.
+- Paketin kendi Wine'ı (7.7) işe yaramaz: Aviassembly `IsMouseInPointerEnabled` eksikliğinden açılmıyor.
+- Nasıl takıldı: Wine 11 gs yazmacını her geçişte değiştirir, D3DMetal ise hep Mac'in değerinde ister. `tools/d3dmetal/yama.pl` bu kopyada değişimi kapatır; `kadeh.dll` her programa en başta yüklenip oyun kodunu Rosetta'ya tanıtır (syscall 0x7000009, macOS 14+), gs erişimini Rosetta çevirir. TSD gözü 0x60'a yazma: macOS 27'de başkasının, bottle hiç açılmaz.
+- Yama yalnızca Wine Staging 11.16 içindir; baytlar uymazsa durur. Wine değişirse adresleri ve `kadeh.def`'i yeniden çıkar.
+- 64 bit oyunlar D3DMetal, 32 bit oyunlar DXMT kullanır. Steam arayüzü (başka sürecin penceresi) D3DMetal ile çizemez: `steamwebhelper.exe` klasörüne DXMT kopyası konur, AppDefaults ile `native,builtin`. DXMT seçilince kopya kaldırılır.
+- İlk açılış yavaş olabilir: Rosetta yeni dosyaları bir kez çevirir.
+
 ### Oyun içi videolar
 - DXMT 0.81 NV12 biçimini bilmiyor (istek açık: 3Shain/dxmt#229). `setup-dxmt.sh`, `winegstreamer.dll` içinde çözücünün D3D11 sözünü 1'den 0'a çevirir; oyun videoyu normal bellekten alır. Yalnızca `wine-dxmt` kopyasında.
 - İşaret: logda "invalid format: 103" ve "Failed to initialize allocator" (Pukey Goddess'ta 37 video, 370 satır).
@@ -65,8 +76,8 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Örnek projenin yolu (steamwebhelper'ı sarmalayıcıyla değiştirip `--single-process`) kullanılmadı: her Steam güncellemesinde bozulabilir.
 - Güncellemeye dayanıklılık (`SteamCare.swift`): Steam açılmadan önce, son iki arayüz açılışı çökmesizse o sürüm `<bottle>/steam-yedek/<sürüm>` içine APFS kopyasıyla yedeklenir (en yeni 2 sürüm). "Onar" arayüz dosyalarını siler, Steam kendi paketinden geri koyar. "Çalışan Sürüme Dön" yedeği koyar ve `steam.cfg` ile güncellemeyi kilitler; "Onar" kilidi açar. `steamapps`, `userdata`, `config` hiçbir adımda değişmez.
 - Sınır: Çökmeden siyah kalan bir sürüm sağlam sanılıp yedeklenebilir; bu yüzden iki sürüm saklanır. Valve eski sürümle girişi bir gün kapatabilir; geri dönüş geçici çözümdür.
-- Küçültülen pencerenin içi 0x0 görünür. Köprü eskiden görüntüyü gizliyordu ya da Steam baştan kurarken eskisini hemen siliyordu; Dock'tan siyah gelmesinin en olası sebebi bu. Artık son görüntü yenisi çizilene kadar durur (`ucgen kucult` / `yenile` testleri). Girişsiz Steam kopyasında siyahlık yeniden üretilemedi; asıl pencerede sonucu kullanıcı doğrulamalı.
-- Köprüyü Steam açıkken denemek için: ayrı wine-dxmt kopyasına derle, `KADEH_DXMT=<klasör> swift test`.
+- Küçültülen pencerenin içi 0x0 görünür. Köprü eskiden görüntüyü gizliyordu ya da Steam baştan kurarken eskisini hemen siliyordu; Dock'tan siyah gelmesinin sebebi buydu (kullanıcı düzeldiğini doğruladı). Artık son görüntü yenisi çizilene kadar durur (`ucgen kucult` / `yenile` testleri).
+- Köprüyü Steam açıkken denemek için: ayrı wine-dxmt kopyasına derle, `KADEH_DXMT=<klasör> swift test` (D3DMetal için `KADEH_HEDEF=<klasör> scripts/setup-d3dmetal.sh`, sonra `KADEH_D3DMETAL=<klasör>`). İki `swift test` aynı anda çalışmaz, sıra bekler.
 - Hız ölçümü (26.12.2026): köprü kare başına ~0,1 ms ekliyor, arayüz 120 kare/sn çiziyor, menü taklidi 12 ms, pencere taşıma ~3-5 ms, küçültüp geri açma ~0,7 sn (Steam'siz denemede de en kötü 0,66 sn). Kalan yavaşlığın sebebi kesinleşmedi; en güçlü aday Rosetta altında Steam'in JavaScript'i. Kanıtsız hız ayarı ekleme.
 - Gerçek Steam'le uçtan uca test: girişsiz bir kopyayla `KADEH_STEAM_KOK=<klasör> swift test`.
 - Kontrol: Steam klasöründe `logs/cef_log.txt` içinde "has crashed" olmamalı, Kadeh logunda "baska surecin penceresi" görünmeli.

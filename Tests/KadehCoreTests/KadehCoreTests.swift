@@ -19,9 +19,10 @@ private func temporaryFolder() throws -> URL {
 }
 
 private func testPaths(_ root: URL) -> Paths {
-    // KADEH_DXMT: Steam açıkken kurulu kopyaya dokunmadan yeni köprüyü denemek için başka bir wine-dxmt klasörü.
+    // KADEH_DXMT, KADEH_D3DMETAL: Steam açıkken kurulu kopyaya dokunmadan yeni köprüyü denemek için başka Wine klasörleri.
     Paths(wine: Paths.standard.wine,
           dxmtWine: ProcessInfo.processInfo.environment["KADEH_DXMT"].map { URL(filePath: $0) } ?? Paths.standard.dxmtWine,
+          d3dMetalWine: ProcessInfo.processInfo.environment["KADEH_D3DMETAL"].map { URL(filePath: $0) } ?? Paths.standard.d3dMetalWine,
           bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs"))
 }
 
@@ -114,11 +115,11 @@ func dxmtSwitch() async throws {
     let withoutDXMT = try store.launch([triangle(64).path, "60"], title: "üçgen", in: bottle)
     #expect(try await waitUntil { !withoutDXMT.isRunning })
     #expect(withoutDXMT.state == .exited(1))
-    #expect(throws: KadehError.busy) { try store.setDXMT(true, for: bottle) }
+    #expect(throws: KadehError.busy) { try store.setGraphics(.dxmt, for: bottle) }
     await store.stop(bottle)
     #expect(try await waitUntil(15) { store.busy.isEmpty })
-    try store.setDXMT(true, for: bottle)
-    #expect(store.bottles.first?.usesDXMT == true)
+    try store.setGraphics(.dxmt, for: bottle)
+    #expect(store.bottles.first?.graphics == .dxmt)
     for bits in [64, 32] {
         let run = try store.launch([triangle(bits).path, "60"], title: "üçgen", in: bottle)
         #expect(try await waitUntil { !run.isRunning })
@@ -169,8 +170,49 @@ func dxmtSwitch() async throws {
     }
     await store.stop(bottle)
     #expect(try await waitUntil(15) { store.busy.isEmpty })
-    try store.setDXMT(false, for: bottle)
-    #expect(store.bottles.first?.usesDXMT == false)
+    try store.setGraphics(.off, for: bottle)
+    #expect(store.bottles.first?.graphics == .off)
+}
+
+/// Apple'ın çevirmeni. 64 bit oyun onu, 32 bit oyun ve Steam arayüzü DXMT'yi kullanmalı.
+@MainActor @Test(.enabled(if: FileManager.default.fileExists(atPath: testPaths(URL(filePath: "/yok")).d3dMetalWine.path)), .timeLimit(.minutes(4)))
+func d3dMetal() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = BottleStore(paths: testPaths(root))
+    try await store.create("d3dmetal")
+    let bottle = try #require(store.bottles.first)
+    try store.setGraphics(.dxmt, for: bottle)
+    try store.setGraphics(.d3dMetal, for: bottle)
+    #expect(store.bottles.first?.graphics == .d3dMetal)
+
+    store.showsFPS = true
+    for (bits, card) in [(64, "AMD Compatibility Mode"), (32, "Apple"), (64, "AMD Compatibility Mode")] {
+        let run = try store.launch([triangle(bits).path, "60"], title: "üçgen", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) {
+            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("FPS gostergesi acik")
+                && run.text.contains("cizim alani {{0, 0}, {632, 446}}, gorunur 1")
+        }, "\(run.text)")
+    }
+    let video = URL(filePath: #filePath).appending(path: "../../../tools/video").standardized
+    let run = try store.launch([video.appending(path: "video64.exe").path, video.appending(path: "ornek.ham").path],
+                               title: "video", in: bottle)
+    #expect(try await waitUntil { !run.isRunning })
+    #expect(try await waitUntil(3) { run.text.contains("kare 60") && run.text.contains("TAMAM") }, "\(run.text)")
+
+    // Steam arayüzü dosyaları: D3DMetal'de yerine konur, DXMT'de kaldırılır, Steam'in kendi dosyasına dokunulmaz.
+    let wine = Wine(paths: testPaths(root)), steam = root.appending(path: "Steam")
+    let cef = steam.appending(path: "bin/cef/cef.win64")
+    try FileManager.default.createDirectory(at: cef, withIntermediateDirectories: true)
+    try Data("steam".utf8).write(to: cef.appending(path: "steamwebhelper.exe"))
+    try wine.prepareSteamInterface(.d3dMetal, steam: steam)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: cef.path).sorted() == ["d3d11.dll", "dxgi.dll", "steamwebhelper.exe"])
+    try wine.prepareSteamInterface(.dxmt, steam: steam)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: cef.path) == ["steamwebhelper.exe"])
+    await store.stop(bottle)
+    #expect(try await waitUntil(15) { store.busy.isEmpty })
 }
 
 private final class Collected: @unchecked Sendable {

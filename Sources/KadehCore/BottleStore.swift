@@ -5,8 +5,7 @@ public struct Bottle: Identifiable, Hashable, Sendable {
     public let url: URL
     /// Kurulumu baştan sona bitti mi?
     public let isReady: Bool
-    /// DirectX 10/11 çizimleri DXMT ile Metal'e çevrilsin mi?
-    public let usesDXMT: Bool
+    public let graphics: Graphics
     public var name: String { url.lastPathComponent }
     public var id: String { name }
 
@@ -18,13 +17,14 @@ public struct Bottle: Identifiable, Hashable, Sendable {
 }
 
 public enum KadehError: LocalizedError, Equatable {
-    case wineMissing, dxmtMissing, badName, nameTaken, busy, setupFailed(String, Int32)
+    case wineMissing, dxmtMissing, d3dMetalMissing, badName, nameTaken, busy, setupFailed(String, Int32)
     case steamDownload, steamSetup(Int32), noSteamBackup
 
     public var errorDescription: String? {
         switch self {
         case .wineMissing: "Wine bulunamadı. Önce scripts/setup-wine.sh çalıştırılmalı."
         case .dxmtMissing: "DXMT bulunamadı. Önce scripts/setup-dxmt.sh çalıştırılmalı."
+        case .d3dMetalMissing: "D3DMetal bulunamadı. Önce scripts/setup-d3dmetal.sh çalıştırılmalı."
         case .steamDownload: "Steam kurulum dosyası Valve'dan indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
         case .steamSetup(let code): "Steam kurulamadı (kod \(code)). Ayrıntı log dosyasında."
         case .noSteamBackup: "Henüz yedek yok. Steam bir kez sorunsuz açılıp kapandıktan sonra oluşur."
@@ -50,14 +50,14 @@ public final class BottleStore {
     /// Steam arayüzü art arda çöktüyse o bottle. Kullanıcıya onarma önerilir.
     public var steamTrouble: String?
 
-    /// Oyunlarda fps göstergesi. Yalnızca DXMT ile çizen programlarda çıkar; sonraki açılışta geçerli olur.
+    /// Oyunlarda fps göstergesi. DXMT veya D3DMetal ile çizen programlarda çıkar; sonraki açılışta geçerli olur.
     @ObservationIgnored public var showsFPS = false
 
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
     private let wine: Wine
     private static let marker = ".kadeh-hazir"
-    private static let dxmtMarker = ".kadeh-dxmt"
+    private static let markers: [(Graphics, String)] = [(.d3dMetal, ".kadeh-d3dmetal"), (.dxmt, ".kadeh-dxmt")]
     private static let optionalStep = "kısayol"
 
     public init(paths: Paths = .standard) {
@@ -70,7 +70,14 @@ public final class BottleStore {
 
     public var wineInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.loader.path) }
 
-    public var dxmtInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.dxmtLoader.path) }
+    public func isInstalled(_ graphics: Graphics) -> Bool {
+        FileManager.default.isExecutableFile(atPath: wine.loader(for: graphics).path)
+    }
+
+    private func checkInstalled(_ graphics: Graphics) throws {
+        guard !isInstalled(graphics) else { return }
+        throw graphics == .off ? KadehError.wineMissing : graphics == .dxmt ? .dxmtMissing : .d3dMetalMissing
+    }
 
     public func refresh() {
         let found = (try? FileManager.default.contentsOfDirectory(
@@ -79,7 +86,7 @@ public final class BottleStore {
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .map { url in
                 let has = { (file: String) in FileManager.default.fileExists(atPath: url.appending(path: file).path) }
-                return Bottle(url: url, isReady: has(Self.marker), usesDXMT: has(Self.dxmtMarker))
+                return Bottle(url: url, isReady: has(Self.marker), graphics: Self.markers.first { has($0.1) }?.0 ?? .off)
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -121,17 +128,24 @@ public final class BottleStore {
         try Data().write(to: url.appending(path: Self.marker))
     }
 
-    /// DXMT'yi bu bottle için açar veya kapatır. İki Wine kopyası aynı anda karışmasın diye bottle boş olmalı.
-    public func setDXMT(_ on: Bool, for bottle: Bottle) throws {
+    /// Bottle'ın çevirmenini değiştirir. Farklı Wine kopyaları aynı anda karışmasın diye bottle boş olmalı.
+    public func setGraphics(_ graphics: Graphics, for bottle: Bottle) throws {
         guard !busy.contains(bottle.name) else { throw KadehError.busy }
-        let marker = bottle.url.appending(path: Self.dxmtMarker)
-        if on {
-            guard dxmtInstalled else { throw KadehError.dxmtMissing }
-            try Data().write(to: marker)
-        } else if FileManager.default.fileExists(atPath: marker.path) {
-            try FileManager.default.removeItem(at: marker)
+        try checkInstalled(graphics)
+        defer { refresh() }
+        for (kind, name) in Self.markers {
+            let marker = bottle.url.appending(path: name)
+            if kind == graphics {
+                try Data().write(to: marker)
+            } else if FileManager.default.fileExists(atPath: marker.path) {
+                try FileManager.default.removeItem(at: marker)
+            }
         }
-        refresh()
+    }
+
+    /// Ayarın son hâli; arayüzdeki kopya eski kalmış olabilir.
+    private func graphics(of bottle: Bottle) -> Graphics {
+        bottles.first { $0.name == bottle.name }?.graphics ?? bottle.graphics
     }
 
     @discardableResult
@@ -145,12 +159,9 @@ public final class BottleStore {
     public func launch(_ command: [String], title: String, in bottle: Bottle,
                        directory: URL? = nil, verbose: Bool = false) throws -> Run {
         guard wineInstalled else { throw KadehError.wineMissing }
-        // Ayarın son hâli önemli; arayüzdeki kopya eski kalmış olabilir.
-        let dxmt = bottles.first { $0.name == bottle.name }?.usesDXMT ?? bottle.usesDXMT
-        if dxmt {
-            guard dxmtInstalled else { throw KadehError.dxmtMissing }
-            try wine.prepareDXMT(prefix: bottle.url)
-        }
+        let graphics = graphics(of: bottle)
+        try checkInstalled(graphics)
+        try wine.prepare(graphics, prefix: bottle.url)
         let log = try newLog(named: "\(bottle.name)-\(title)")
         let run = Run(title: title, bottle: bottle.name, logFile: log)
         run.tail = try LogTail(url: log) { [weak run] text in
@@ -162,7 +173,7 @@ public final class BottleStore {
         trimRuns(of: bottle.name)
         do {
             run.process = try wine.start(
-                dxmt ? wine.dxmtLoader : wine.loader, command, prefix: bottle.url, log: log, directory: directory, verbose: verbose, fps: showsFPS
+                wine.loader(for: graphics), command, prefix: bottle.url, log: log, directory: directory, verbose: verbose, fps: showsFPS
             ) { [weak self] code, reason in
                 Task { @MainActor in await self?.finished(run, in: bottle, code: code, reason: reason) }
             }
@@ -178,12 +189,12 @@ public final class BottleStore {
     private static let steamTitle = "Steam"
     private static let steamSetupURL = URL(string: "https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe")!
 
-    /// Steam'i Valve'ın kendi adresinden indirip bottle'a kurar, DXMT'yi açar.
+    /// Steam'i Valve'ın kendi adresinden indirip bottle'a kurar; çevirmen kapalıysa DXMT'yi açar.
     public func installSteam(in bottle: Bottle) async throws {
         guard installingSteam == nil else { return }
         guard !busy.contains(bottle.name) else { throw KadehError.busy }
         guard wineInstalled else { throw KadehError.wineMissing }
-        try setDXMT(true, for: bottle)
+        if graphics(of: bottle) == .off { try setGraphics(.dxmt, for: bottle) }
         installingSteam = bottle.name
         defer { installingSteam = nil; refresh() }
 
@@ -208,17 +219,29 @@ public final class BottleStore {
 
     @discardableResult
     public func launchSteam(in bottle: Bottle, verbose: Bool = false) async throws -> Run {
-        // Siyah pencere düzeltmesi köprüde; DXMT kapalıyken çalışmaz.
-        if bottles.first(where: { $0.name == bottle.name })?.usesDXMT != true { try setDXMT(true, for: bottle) }
+        // Siyah pencere düzeltmesi köprüde; çevirmen kapalıyken çalışmaz.
+        if graphics(of: bottle) == .off { try setGraphics(.dxmt, for: bottle) }
         try await applySteamFix(to: bottle, log: nil)
+        let graphics = graphics(of: bottle), folder = bottle.steam.deletingLastPathComponent()
         let care = SteamCare(bottle: bottle.url)
         if !busy.contains(bottle.name) {
             // Yedek alınamazsa Steam yine de açılsın.
             await Task.detached { try? care.backUpIfHealthy() }.value
+            try wine.prepareSteamInterface(graphics, steam: folder)
         }
         let logSize = care.logSize
         let run = try launch([bottle.steam.path], title: Self.steamTitle, in: bottle,
-                             directory: bottle.steam.deletingLastPathComponent(), verbose: verbose)
+                             directory: folder, verbose: verbose)
+        if graphics == .d3dMetal {
+            // Steam açılırken kendini güncellerse arayüz klasörü yenilenir; dosyaları ilk dakikalarda yerinde tut.
+            Task {
+                for _ in 0..<300 {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard busy.contains(bottle.name) else { return }
+                    try? wine.prepareSteamInterface(graphics, steam: folder)
+                }
+            }
+        }
         Task {
             try? await Task.sleep(for: .seconds(60))
             if care.crashes(since: logSize) >= 3 { steamTrouble = bottle.name }
@@ -243,12 +266,17 @@ public final class BottleStore {
     /// Yalnızca onun için kapatınca normal pencereye çizer. Oyunlar etkilenmez.
     private func applySteamFix(to bottle: Bottle, log: URL?) async throws {
         let registry = (try? String(contentsOf: bottle.url.appending(path: "user.reg"), encoding: .utf8)) ?? ""
-        guard !registry.contains(#"AppDefaults\\steamwebhelper.exe\\DllOverrides"#) else { return }
-        let code = try await wine.run(wine.loader, [
-            "reg", "add", #"HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides"#,
-            "/v", "dcomp", "/t", "REG_SZ", "/d", "", "/f",
-        ], prefix: bottle.url, log: log)
-        guard code == 0 else { throw KadehError.steamSetup(code) }
+        let section = registry.components(separatedBy: "\n[")
+            .first { $0.contains(#"AppDefaults\\steamwebhelper.exe\\DllOverrides"#) } ?? ""
+        // d3d11 ve dxgi: klasöründe DXMT varsa onu kullansın (bkz. prepareSteamInterface), yoksa her zamanki gibi.
+        for (name, value) in [("dcomp", ""), ("d3d11", "native,builtin"), ("dxgi", "native,builtin")]
+        where !section.contains("\"\(name)\"=\"\(value)\"") {
+            let code = try await wine.run(wine.loader, [
+                "reg", "add", #"HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides"#,
+                "/v", name, "/t", "REG_SZ", "/d", value, "/f",
+            ], prefix: bottle.url, log: log)
+            guard code == 0 else { throw KadehError.steamSetup(code) }
+        }
     }
 
     /// Bottle içindeki bütün Windows programlarını kapatır.
