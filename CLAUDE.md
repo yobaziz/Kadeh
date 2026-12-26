@@ -48,6 +48,9 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - MetalFX (`DXMT_METALFX_SPATIAL_SWAPCHAIN`) eklenmedi: Unity çerçevesiz tam ekranda zaten hep 1080p yüzeye çizip kendi büyütüyor, faydası görülmedi.
 - "FPS" anahtarı `KADEH_FPS=1` verir; köprü göstergeyi yalnızca oyunun kendi penceresine koyar. Sayıyla ölçmek için `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`, satırlar programın stderr'ine düşer.
 
+- Kullanıcının oyun içi sonuçları: Aviassembly 1080p ~20 fps, Pukey Goddess 1080p en düşük ayar ~60 fps. Yukarıdaki sabit sayılar menüdendir; Aviassembly'nin oyun içi yavaşlığının sebebi **bulunmadı** (çeviri katmanı mı, oyunun kendisi mi belli değil).
+- Karar: çözünürlük düşürmek yerine 1080p + düşük ayar tercih ediliyor.
+
 ### Oyun içi videolar
 - DXMT 0.81 NV12 biçimini bilmiyor (istek açık: 3Shain/dxmt#229). `setup-dxmt.sh`, `winegstreamer.dll` içinde çözücünün D3D11 sözünü 1'den 0'a çevirir; oyun videoyu normal bellekten alır. Yalnızca `wine-dxmt` kopyasında.
 - İşaret: logda "invalid format: 103" ve "Failed to initialize allocator" (Pukey Goddess'ta 37 video, 370 satır).
@@ -72,3 +75,9 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 3. ✅ Steam kurulumu ve siyah pencere düzeltmesi (örnek: github.com/notpop/steam-on-m1-wine)
 
 Her aşamada: derle, çalıştır, logu oku, düzelt, commit at, kullanıcıya neyi deneyeceğini söyle.
+
+## Sonraya bırakılanlar (kullanıcı "şu an değil" dedi, istemeden başlama)
+- Oyunun üstünde açılan, Steam Deck'teki gibi ayrı bir hızlı ayar arayüzü.
+- Her oyunda çalışan Metal büyütme (MetalFX). DXMT'nin hazır anahtarı Unity'de fayda göstermedi, ayrı çözüm gerekir.
+- Metal kare üretme (frame generation).
+- Bilinen küçük sorunlar: Steam Dock'tan açılınca ~1 sn siyah kalıyor, menüler ve pencere taşıma hafif takılıyor.
