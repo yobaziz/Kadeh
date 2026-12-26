@@ -146,32 +146,54 @@ extern unsigned CGSMainConnectionID(void);
     KadehRemoteLayer *layer;
     Rect32 placed;
     Point32 rootSize;
-    int announcements;
+    int announcements, frames;
+    BOOL wasMinimized;
     CFTimeInterval started;
 }
 - (void)place;
+- (void)drew;
 @end
 
-// Bırakılan görüntü 250 ms daha durur; yoksa pencere büyürken siyah yanıp söner.
-struct parked { void *root; unsigned context; CFTimeInterval at; struct parked *next; };
+// Bırakılan görüntü, yerine yenisi çizilene kadar (en çok 1 sn) durur. Steam görüntüyü baştan kurabiliyor;
+// eskisi hemen kalkarsa arada siyah pencere görünür. Pencere küçükken süre işlemez, geri gelince başlar.
+struct parked { KadehRemoteView *view; CFTimeInterval at; BOOL replaced, waiting, wasMinimized; struct parked *next; };
 static struct parked *parked_list;
 static pthread_mutex_t parked_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Kapanmış pencerenin içi de 0x0 görünür; onu küçültülmüş sayma, yoksa görüntüsü hiç bırakılmaz.
+static BOOL is_minimized(void *root) {
+    Rect32 r = client_rect(root);
+    return (r.right <= 0 || r.bottom <= 0) && wine_ancestor(root, kAncestorRoot);
+}
 
 static void flush_parked(void) {
     CFTimeInterval now = CACurrentMediaTime();
     pthread_mutex_lock(&parked_lock);
     for (struct parked **link = &parked_list; *link;) {
         struct parked *item = *link;
-        if (now - item->at < 0.25) { link = &item->next; continue; }
-        wine_post(item->root, kReleaseRemoteLayer, 0, item->context);
+        KadehRemoteView *view = item->view;
+        BOOL waited = item->waiting;
+        item->waiting = !item->replaced && is_minimized(view->root);
+        if (item->waiting) item->wasMinimized = YES;
+        if (waited && !item->waiting) item->at = now;
+        if (!item->replaced && (item->waiting || now - item->at < 1)) { link = &item->next; continue; }
+        if (item->wasMinimized)
+            fprintf(stderr, "info:  kopru: eski goruntu kalkti, %s\n", item->replaced ? "yenisi cizildi" : "sure doldu");
+        wine_post(view->root, kReleaseRemoteLayer, 0, view->context.contextId);
         *link = item->next;
         free(item);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            view->context.layer = nil;
+            [view release];
+        });
     }
     pthread_mutex_unlock(&parked_lock);
 }
 
 @implementation KadehRemoteLayer
 - (id<CAMetalDrawable>)nextDrawable {
+    // Bir önceki kare artık ekranda: onun örttüğü eski görüntü kaldırılabilir.
+    [self.owner drew];
     [self.owner place];
     return [super nextDrawable];
 }
@@ -218,6 +240,14 @@ static void flush_parked(void) {
     Point32 a = client_origin(hwnd), b = client_origin(root);
     Rect32 size = client_rect(hwnd), whole = client_rect(root);
     Rect32 now = {a.x - b.x, a.y - b.y, size.right, size.bottom};
+    // Küçültülmüş pencerenin içi 0x0 görünür. Son görüntü yerinde kalsın; yoksa Dock'tan siyah gelir.
+    BOOL minimized = placed.right > 0 && (whole.right <= 0 || whole.bottom <= 0);
+    if (minimized != wasMinimized) {
+        wasMinimized = minimized;
+        fprintf(stderr, "info:  kopru: pencere %s, goruntu %s\n", minimized ? "kucultuldu" : "geri geldi",
+                layer.hidden ? "gizli" : "yerinde");
+    }
+    if (minimized) return;
     if (memcmp(&now, &placed, sizeof(now)) || rootSize.x != whole.right || rootSize.y != whole.bottom) {
         placed = now;
         rootSize = (Point32){whole.right, whole.bottom};
@@ -238,15 +268,32 @@ static void flush_parked(void) {
     }
 }
 
+- (void)drew {
+    if (!frames++) return;
+    pthread_mutex_lock(&parked_lock);
+    for (struct parked *item = parked_list; item; item = item->next) {
+        Rect32 old = item->view->placed;
+        if (item->view->root == root && placed.left <= old.left && placed.top <= old.top &&
+            placed.left + placed.right >= old.left + old.right && placed.top + placed.bottom >= old.top + old.bottom)
+            item->replaced = YES;
+    }
+    pthread_mutex_unlock(&parked_lock);
+}
+
 - (void)park {
     struct parked *item = malloc(sizeof(*item));
-    *item = (struct parked){root, context.contextId, CACurrentMediaTime(), NULL};
+    BOOL waiting = is_minimized(root);
+    *item = (struct parked){self, CACurrentMediaTime(), NO, waiting, waiting, NULL};
+    layer.owner = nil;
     pthread_mutex_lock(&parked_lock);
     item->next = parked_list;
     parked_list = item;
     pthread_mutex_unlock(&parked_lock);
-    layer.owner = nil;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    // Başka kare çizilmezse flush_parked çağrılmaz; eski görüntü yine de sonsuza dek kalmasın.
+    // Pencere küçükse kalsın: Dock'tan dönünce ilk görünecek şey odur.
+    if (waiting) return;
+    [self retain];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         context.layer = nil;
         [self release];
     });

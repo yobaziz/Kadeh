@@ -1,6 +1,8 @@
 // DX11 deneme programı: koyu mavi zeminde dönen renkli bir üçgen çizer.
 // "ucgen.exe 120" 120 kare çizip kapanır ve ortadaki rengi kontrol eder.
 // "ucgen.exe 120 yabanci" pencereyi açar, içine çizmesi için ikinci bir süreç başlatır.
+// "ucgen.exe 120 kucult" yabanci gibi, ama pencere bir ara küçültülüp geri getirilir; çizim o sırada da sürer.
+// "ucgen.exe 120 yenile" kucult gibi, ama çizen süreç pencere küçükken görüntüyü baştan kurar ve durur (Steam gibi).
 // "ucgen.exe 120 dogrudan" aynısı, ama alt pencere açmadan doğrudan ötekinin penceresine çizer (Steam gibi).
 #define UNICODE
 #include <windows.h>
@@ -52,7 +54,7 @@ int main(int argc, char **argv) {
     wc.lpszClassName = L"ucgen";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClass(&wc);
-    bool foreign = argc > 2 && (!strcmp(argv[2], "yabanci") || !strcmp(argv[2], "dogrudan"));
+    bool foreign = argc > 2 && (!strcmp(argv[2], "yabanci") || !strcmp(argv[2], "kucult") || !strcmp(argv[2], "yenile") || !strcmp(argv[2], "dogrudan"));
     HWND parent = argc > 3 ? (HWND)(ULONG_PTR)strtoull(argv[3], nullptr, 10) : nullptr;
     HWND window = parent && !strcmp(argv[2], "ic-dogrudan") ? parent : parent
         ? CreateWindow(L"ucgen", L"", WS_CHILD | WS_VISIBLE, 80, 60, 400, 300, parent, nullptr, wc.hInstance, nullptr)
@@ -62,14 +64,23 @@ int main(int argc, char **argv) {
         char self[MAX_PATH], line[MAX_PATH + 64];
         GetModuleFileNameA(nullptr, self, MAX_PATH);
         snprintf(line, sizeof(line), "\"%s\" %d %s %llu", self, limit,
-                 strcmp(argv[2], "dogrudan") ? "ic" : "ic-dogrudan", (unsigned long long)(ULONG_PTR)window);
+                 !strcmp(argv[2], "dogrudan") ? "ic-dogrudan" : !strcmp(argv[2], "yenile") ? "ic-yenile" : "ic", (unsigned long long)(ULONG_PTR)window);
         STARTUPINFOA si = {sizeof(si)};
         PROCESS_INFORMATION pi;
         if (!CreateProcessA(nullptr, line, nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 3;
+        bool renew = !strcmp(argv[2], "yenile");
+        if (renew || !strcmp(argv[2], "kucult")) {
+            SetTimer(window, 1, 2000, nullptr);
+            SetTimer(window, 2, renew ? 5000 : 3000, nullptr);
+        }
         for (MSG msg;;) {
             if (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0) break;
             while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) { TerminateProcess(pi.hProcess, 0); return 0; }
+                if (msg.message == WM_TIMER && msg.hwnd == window) {
+                    KillTimer(window, msg.wParam);
+                    ShowWindow(window, msg.wParam == 1 ? SW_MINIMIZE : SW_RESTORE);
+                }
                 TranslateMessage(&msg);
                 DispatchMessage(&msg);
             }
@@ -120,11 +131,25 @@ int main(int argc, char **argv) {
 
     DWORD start = GetTickCount();
     int frame = 0;
+    bool renew = parent && !strcmp(argv[2], "ic-yenile");
     for (MSG msg;;) {
         while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) { printf("%d kare cizildi\n", frame); return 0; }
             TranslateMessage(&msg);
             DispatchMessage(&msg);
+        }
+        if (renew && IsIconic(parent)) {
+            renew = false;
+            ctx->ClearState();
+            rtv->Release(); back->Release(); swap->Release();
+            ctx->Flush();
+            IDXGIFactory *factory;
+            check(adapter->GetParent(__uuidof(IDXGIFactory), (void **)&factory), "factory");
+            check(factory->CreateSwapChain(dev, &sd, &swap), "ikinci swapchain");
+            check(swap->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back), "GetBuffer");
+            check(dev->CreateRenderTargetView(back, nullptr, &rtv), "RenderTargetView");
+            printf("Goruntu bastan kuruldu\n");
+            while (IsIconic(parent)) Sleep(20);
         }
         float c[4] = {(GetTickCount() - start) / 1000.0f};
         ctx->UpdateSubresource(cb, 0, nullptr, c, 0, 0);

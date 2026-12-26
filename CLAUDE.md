@@ -65,6 +65,8 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Örnek projenin yolu (steamwebhelper'ı sarmalayıcıyla değiştirip `--single-process`) kullanılmadı: her Steam güncellemesinde bozulabilir.
 - Güncellemeye dayanıklılık (`SteamCare.swift`): Steam açılmadan önce, son iki arayüz açılışı çökmesizse o sürüm `<bottle>/steam-yedek/<sürüm>` içine APFS kopyasıyla yedeklenir (en yeni 2 sürüm). "Onar" arayüz dosyalarını siler, Steam kendi paketinden geri koyar. "Çalışan Sürüme Dön" yedeği koyar ve `steam.cfg` ile güncellemeyi kilitler; "Onar" kilidi açar. `steamapps`, `userdata`, `config` hiçbir adımda değişmez.
 - Sınır: Çökmeden siyah kalan bir sürüm sağlam sanılıp yedeklenebilir; bu yüzden iki sürüm saklanır. Valve eski sürümle girişi bir gün kapatabilir; geri dönüş geçici çözümdür.
+- Küçültülen pencerenin içi 0x0 görünür. Köprü eskiden görüntüyü gizliyordu ya da Steam baştan kurarken eskisini hemen siliyordu; Dock'tan siyah gelmesinin en olası sebebi bu. Artık son görüntü yenisi çizilene kadar durur (`ucgen kucult` / `yenile` testleri). Girişsiz Steam kopyasında siyahlık yeniden üretilemedi; asıl pencerede sonucu kullanıcı doğrulamalı.
+- Köprüyü Steam açıkken denemek için: ayrı wine-dxmt kopyasına derle, `KADEH_DXMT=<klasör> swift test`.
 - Hız ölçümü (26.12.2026): köprü kare başına ~0,1 ms ekliyor, arayüz 120 kare/sn çiziyor, menü taklidi 12 ms, pencere taşıma ~3-5 ms, küçültüp geri açma ~0,7 sn (Steam'siz denemede de en kötü 0,66 sn). Kalan yavaşlığın sebebi kesinleşmedi; en güçlü aday Rosetta altında Steam'in JavaScript'i. Kanıtsız hız ayarı ekleme.
 - Gerçek Steam'le uçtan uca test: girişsiz bir kopyayla `KADEH_STEAM_KOK=<klasör> swift test`.
 - Kontrol: Steam klasöründe `logs/cef_log.txt` içinde "has crashed" olmamalı, Kadeh logunda "baska surecin penceresi" görünmeli.
@@ -80,4 +82,4 @@ Her aşamada: derle, çalıştır, logu oku, düzelt, commit at, kullanıcıya n
 - Oyunun üstünde açılan, Steam Deck'teki gibi ayrı bir hızlı ayar arayüzü.
 - Her oyunda çalışan Metal büyütme (MetalFX). DXMT'nin hazır anahtarı Unity'de fayda göstermedi, ayrı çözüm gerekir.
 - Metal kare üretme (frame generation).
-- Bilinen küçük sorunlar: Steam Dock'tan açılınca ~1 sn siyah kalıyor, menüler ve pencere taşıma hafif takılıyor.
+- Bilinen küçük sorun: Steam menüleri ve pencere taşıma hafif takılıyor.

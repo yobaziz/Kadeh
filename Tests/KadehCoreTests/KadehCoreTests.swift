@@ -19,7 +19,9 @@ private func temporaryFolder() throws -> URL {
 }
 
 private func testPaths(_ root: URL) -> Paths {
-    Paths(wine: Paths.standard.wine, dxmtWine: Paths.standard.dxmtWine,
+    // KADEH_DXMT: Steam açıkken kurulu kopyaya dokunmadan yeni köprüyü denemek için başka bir wine-dxmt klasörü.
+    Paths(wine: Paths.standard.wine,
+          dxmtWine: ProcessInfo.processInfo.environment["KADEH_DXMT"].map { URL(filePath: $0) } ?? Paths.standard.dxmtWine,
           bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs"))
 }
 
@@ -154,6 +156,15 @@ func dxmtSwitch() async throws {
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) {
             run.text.contains("baska surecin penceresi, alan \(area), pencere {632, 446}") && run.text.contains("TAMAM")
+        }, "\(run.text)")
+    }
+    // Küçültülen pencerede son görüntü kalmalı; çizen süreç o sırada görüntüyü baştan kursa bile (Steam gibi).
+    for (mode, line) in [("kucult", "pencere geri geldi, goruntu yerinde"), ("yenile", "eski goruntu kalkti, yenisi cizildi")] {
+        let run = try store.launch([triangle(64).path, "400", mode], title: mode, in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) {
+            run.text.contains("pencere kucultuldu, goruntu yerinde") && run.text.contains(line) && run.text.contains("TAMAM")
         }, "\(run.text)")
     }
     await store.stop(bottle)
