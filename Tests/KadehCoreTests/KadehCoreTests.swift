@@ -126,6 +126,16 @@ func dxmtSwitch() async throws {
         #expect(run.text.contains("pencere icerigi {{0, 0}, {632, 446}}, cizim alani {{0, 0}, {632, 446}}, gorunur 1"),
                 "\(run.text)")
     }
+    // Oyun içi video: Unreal çözücüye D3D11 ile bağlanır; DXMT NV12 bilmediği için bir zamanlar 0 kare geliyordu.
+    let video = URL(filePath: #filePath).appending(path: "../../../tools/video").standardized
+    for bits in [64, 32] {
+        let run = try store.launch([video.appending(path: "video\(bits).exe").path, video.appending(path: "ornek.ham").path],
+                                   title: "video\(bits)", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) { run.text.contains("kare 60") && run.text.contains("TAMAM") }, "\(run.text)")
+    }
+
     // Steam gibi: pencereyi bir süreç açar, içini başka bir süreç çizer. Hem alt pencere hem pencerenin kendisi.
     for (mode, area) in [("yabanci", "{{80, 60}, {400, 300}}"), ("dogrudan", "{{0, 0}, {632, 446}}")] {
         let run = try store.launch([triangle(64).path, "60", mode], title: "yabancı", in: bottle)

@@ -41,6 +41,10 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Üçgenin renk testi ekranda görünmeyi **kanıtlamaz**. Logdaki `kopru: ... cizim alani` satırına da bak: 0x0 ise görüntü yoktur.
 - DXMT yalnızca DirectX 10 ve 11 içindir; DX9 ve DX12 kapsam dışı. nvapi/nvngx bilerek kurulmadı.
 
+### Oyun içi videolar
+- DXMT 0.81 NV12 biçimini bilmiyor (istek açık: 3Shain/dxmt#229). `setup-dxmt.sh`, `winegstreamer.dll` içinde çözücünün D3D11 sözünü 1'den 0'a çevirir; oyun videoyu normal bellekten alır. Yalnızca `wine-dxmt` kopyasında.
+- İşaret: logda "invalid format: 103" ve "Failed to initialize allocator" (Pukey Goddess'ta 37 video, 370 satır).
+
 ### Steam
 - Steam'de pencereyi bir süreç açar, içini başka bir süreç (GPU süreci) çizer. Siyah pencerenin sebebi buydu. Steam'in dosyaları **değiştirilmez**; güncellenince bozulmasın.
 - Düzeltme üç parça:

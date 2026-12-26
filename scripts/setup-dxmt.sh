@@ -32,6 +32,15 @@ perl -0777 -i -pe '
     $n = s/\x39\x84\x24\xa4\0\0\0\K\x0f\x85\xf5\x0b\0\0/\x66\x0f\x1f\x44\0\0/g;
     END { die "DXMT yamasi uymadi\n" unless $n == 1 }' "$LIB/x86_64-windows/d3d11.dll"
 
+# Wine'ın video çözücüsü oyuna "kareleri ekran kartına koyabilirim" der (MF_SA_D3D11_AWARE = 1), ama DXMT o
+# biçimi (NV12) bilmediği için oyun içi videolar boş kalır. 0 deyince oyun normal belleği kullanır.
+perl -0777 -i -pe '
+    $n = s/\x48\x8d\x15\xe6\xfe\x01\0\x41\xb8\K\x01/\0/g;
+    END { die "Video yamasi (64) uymadi\n" unless $n == 1 }' "$LIB/x86_64-windows/winegstreamer.dll"
+perl -0777 -i -pe '
+    $n = s/\x6a\K\x01(?=\x68\xb8\x73\x03\x10\x50\xff\x51\x54)/\0/g;
+    END { die "Video yamasi (32) uymadi\n" unless $n == 1 }' "$LIB/i386-windows/winegstreamer.dll"
+
 # Asıl DXMT kütüphanesinin adı değişir, köprü onun yerine geçer ve onu yükler.
 REAL="$LIB/x86_64-unix/winemetal-dxmt.so"
 cp "$TMP/dxmt/x86_64-unix/winemetal.so" "$REAL"
