@@ -16,7 +16,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
-#include <dlfcn.h>
+#include <objc/runtime.h>
 #include <pthread.h>
 
 typedef struct { int x, y; } Point32;
@@ -42,6 +42,7 @@ struct win_data { void *hwnd, *cocoa_window, *cocoa_view, *client_cocoa_view; ch
 static uintptr_t (*wine_call)(void *hwnd, uintptr_t param, unsigned code);
 static void *(*wine_ancestor)(void *hwnd, unsigned type);
 static int (*wine_post)(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp);
+static void *(*wine_foreground)(void);
 
 static BOOL load_wine(void) {
     static dispatch_once_t once;
@@ -49,6 +50,7 @@ static BOOL load_wine(void) {
         wine_call = dlsym(RTLD_DEFAULT, "NtUserCallHwndParam");
         wine_ancestor = dlsym(RTLD_DEFAULT, "NtUserGetAncestor");
         wine_post = dlsym(RTLD_DEFAULT, "NtUserPostMessage");
+        wine_foreground = dlsym(RTLD_DEFAULT, "NtUserGetForegroundWindow");
     });
     return wine_call && wine_ancestor && wine_post;
 }
@@ -71,9 +73,14 @@ static Rect32 client_rect(void *hwnd) {
     return rect;
 }
 
-static BOOL is_foreign(void *hwnd) {
+static unsigned owner_of(void *hwnd) {
     unsigned owner = 0;
-    wine_call(hwnd, (uintptr_t)&owner, kGetWindowThread);
+    if (hwnd) wine_call(hwnd, (uintptr_t)&owner, kGetWindowThread);
+    return owner;
+}
+
+static BOOL is_foreign(void *hwnd) {
+    unsigned owner = owner_of(hwnd);
     // ProcessBasicInformation: 5. alan süreç numarasıdır.
     uintptr_t info[6] = {0};
     int (*query)(intptr_t, int, void *, unsigned, unsigned *) = dlsym(RTLD_DEFAULT, "NtQueryInformationProcess");
@@ -152,11 +159,12 @@ extern unsigned CGSMainConnectionID(void);
     Rect32 placed;
     Point32 rootSize;
     int announcements, frames;
-    BOOL wasMinimized;
-    CFTimeInterval started;
+    BOOL wasMinimized, resting;
+    CFTimeInterval started, lastFrame;
 }
 - (void)place;
 - (void)drew;
+- (void)rest;
 @end
 
 // Bırakılan görüntü, yerine yenisi çizilene kadar (en çok 1 sn) durur. Steam görüntüyü baştan kurabiliyor;
@@ -200,6 +208,7 @@ static void flush_parked(void) {
     // Bir önceki kare artık ekranda: onun örttüğü eski görüntü kaldırılabilir.
     [self.owner drew];
     [self.owner place];
+    [self.owner rest];
     return [super nextDrawable];
 }
 @end
@@ -285,6 +294,21 @@ static void flush_parked(void) {
     pthread_mutex_unlock(&parked_lock);
 }
 
+// Steam menüleri arkadayken de durmadan çizip oyunun ekran kartı payını yiyor. Önde başka bir program varsa
+// (oyun veya Mac uygulaması) saniyede 5 kareye in; Steam öne gelince beklemeyi hemen bırak.
+- (void)rest {
+    if (!wine_foreground || CACurrentMediaTime() - started < 5) return;
+    unsigned mine = owner_of(root);
+    BOOL behind = owner_of(wine_foreground()) != mine;
+    if (behind != resting) fprintf(stderr, "info:  kopru: pencere %s\n", behind ? "arkada, yavaslatildi" : "onde, tam hizda");
+    resting = behind;
+    while (behind && CACurrentMediaTime() - lastFrame < 0.2) {
+        usleep(10000);
+        behind = owner_of(wine_foreground()) != mine;
+    }
+    lastFrame = CACurrentMediaTime();
+}
+
 - (void)park {
     struct parked *item = malloc(sizeof(*item));
     BOOL waiting = is_minimized(root);
@@ -337,22 +361,57 @@ static void *create_metal_view(void *hwnd, id<MTLDevice> device) {
     return view;
 }
 
-// Apple'ın kendi FPS göstergesi. Metal ilk kullanılmadan önce ortamdan açılmalı; katmanın developerHUDProperties
-// ayarı tek başına hiçbir şey göstermez. Steam'in menülerinde çıkmasın diye onun süreçleri atlanır.
+// KADEH_FPS: göstergeyi aç. Steam'in menülerinde çıkmasın diye onun süreçleri atlanır.
 static BOOL shows_fps;
-__attribute__((constructor)) static void enable_fps_display(void) {
+__attribute__((constructor)) static void check_fps_setting(void) {
     if (!getenv("KADEH_FPS")) return;
     for (NSString *arg in NSProcessInfo.processInfo.arguments) {
         NSString *name = [arg componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\/"]].lastObject;
         if ([name.lowercaseString hasPrefix:@"steam"]) return;
     }
     shows_fps = YES;
-    setenv("MTL_HUD_ENABLED", "1", 1);
-    setenv("MTL_HUD_LOG_ENABLED", "1", 1);  // kare süreleri loga da yazılır
 }
 
-// Göstergenin yanına bütün Mac'in durumu: CPU, GPU, RAM, sıcaklık. Hepsi şifresiz okunur; okunamayan "-" görünür.
-// Apple'ın göstergesine satır eklemek (addLabel:after:) denendi: satırlar kayboluyor, D3DMetal'de hiç çıkmıyor.
+// Kendi göstergemiz: FPS ve bütün Mac'in durumu tek kutuda. Okunamayan değer "-" görünür.
+// Apple'ın hazır göstergesine (MTL_HUD_ENABLED) satır eklenemiyor: satırlar kayboluyor, D3DMetal'de hiç çıkmıyor.
+static struct { double times[1000]; int count, fresh; double last, since; } frames_seen;
+static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
+static id (*next_drawable)(CAMetalLayer *, SEL);
+
+static id counted_drawable(CAMetalLayer *layer, SEL name) {
+    id drawable = next_drawable(layer, name);
+    double now = CACurrentMediaTime();
+    pthread_mutex_lock(&frames_lock);
+    if (frames_seen.last) frames_seen.times[frames_seen.count++ % 1000] = now - frames_seen.last;
+    frames_seen.last = now;
+    frames_seen.fresh++;
+    pthread_mutex_unlock(&frames_lock);
+    return drawable;
+}
+
+static int longer_first(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x < y) - (x > y);
+}
+
+// fps: son saniye. low: son 1000 karenin en yavaş %1'i ("%1 düşük"); takılmayı gösterir.
+static void read_fps(double *fps, double *low) {
+    static double sorted[1000];
+    double now = CACurrentMediaTime();
+    pthread_mutex_lock(&frames_lock);
+    *fps = frames_seen.since ? frames_seen.fresh / (now - frames_seen.since) : 0;
+    frames_seen.fresh = 0;
+    frames_seen.since = now;
+    int count = MIN(frames_seen.count, 1000);
+    memcpy(sorted, frames_seen.times, count * sizeof(double));
+    pthread_mutex_unlock(&frames_lock);
+    qsort(sorted, count, sizeof(double), longer_first);
+    int worst = MAX(count / 100, 1);
+    double sum = 0;
+    for (int i = 0; i < worst && i < count; i++) sum += sorted[i];
+    *low = sum > 0 ? worst / sum : 0;
+}
+
 static NSString *cpu_use(void) {
     static uint32_t last[CPU_STATE_MAX];
     host_cpu_load_info_data_t now;
@@ -363,7 +422,7 @@ static NSString *cpu_use(void) {
         total += now.cpu_ticks[i] - last[i];
         last[i] = now.cpu_ticks[i];
     }
-    return total ? [NSString stringWithFormat:@"%%%2.0f", 100.0 * (total - idle) / total] : @"-";
+    return total ? [NSString stringWithFormat:@"%%%.0f", 100.0 * (total - idle) / total] : @"-";
 }
 
 static NSString *gpu_use(void) {
@@ -373,7 +432,7 @@ static NSString *gpu_use(void) {
     for (io_object_t gpu; (gpu = IOIteratorNext(list)); IOObjectRelease(gpu)) {
         NSDictionary *stats = [(id)IORegistryEntryCreateCFProperty(gpu, CFSTR("PerformanceStatistics"), NULL, 0) autorelease];
         NSNumber *use = [stats isKindOfClass:[NSDictionary class]] ? stats[@"Device Utilization %"] : nil;
-        if (use) result = [NSString stringWithFormat:@"%%%2d", use.intValue];
+        if (use) result = [NSString stringWithFormat:@"%%%d", use.intValue];
     }
     IOObjectRelease(list);
     return result;
@@ -425,11 +484,16 @@ static NSString *temperature(void) {
     return count ? [NSString stringWithFormat:@"%.0f°C", sum / count] : @"-";
 }
 
-// Oyunun katmanının sol üst köşesine tek satır koyar. Pencere yenilenirse aynı kutu yeni katmana taşınır.
-static void show_mac_state(CALayer *layer) {
+// Oyunun katmanının sol üst köşesine koyar. Pencere yenilenirse aynı kutu yeni katmana taşınır.
+static void show_status(CALayer *layer) {
     static CATextLayer *box;
     if (!box) {
-        NSFont *font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium];
+        Dl_info self;
+        BOOL apple = dladdr((void *)show_status, &self) && strstr(self.dli_fname, "kadeh-kopru");
+        NSString *name = apple ? @"D3DMetal" : @"DXMT";
+        Method method = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
+        next_drawable = (void *)method_setImplementation(method, (IMP)counted_drawable);
+        NSFont *font = [[NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium] retain];
         box = [CATextLayer new];
         box.font = font;
         box.fontSize = font.pointSize;
@@ -440,22 +504,29 @@ static void show_mac_state(CALayer *layer) {
         box.zPosition = 1000;
         dispatch_queue_t queue = dispatch_queue_create("kadeh.gosterge", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC, NSEC_PER_SEC / 4);
-        __block BOOL logged = NO;
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 10);
         dispatch_source_set_event_handler(timer, ^{
             @autoreleasepool {
-                NSString *text = [NSString stringWithFormat:@"CPU %@  GPU %@  RAM %@  %@", cpu_use(), gpu_use(), ram_use(), temperature()];
-                if (!logged) fprintf(stderr, "info:  kopru: Mac durumu %s\n", text.UTF8String);
-                logged = YES;
+                double fps, low;
+                read_fps(&fps, &low);
+                NSArray *rows = @[@[@"FPS", [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
+                                  @[@"CPU", cpu_use()], @[@"GPU", gpu_use()], @[@"RAM", ram_use()], @[@"Isı", temperature()]];
+                NSMutableString *text = [NSMutableString stringWithString:name], *line = [NSMutableString stringWithString:name];
+                for (NSArray *row in rows) {
+                    NSString *value = row[1];
+                    [text appendFormat:@"\n%@%@", [row[0] stringByPaddingToLength:MAX(16 - value.length, 1) withString:@" " startingAtIndex:0], value];
+                    [line appendFormat:@" | %@ %@", row[0], value];
+                }
+                fprintf(stderr, "info:  gosterge: %s\n", line.UTF8String);  // sonradan kıyaslamak için
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    CGFloat width = ceil([text sizeWithAttributes:@{NSFontAttributeName: font}].width) + 16;
+                    NSSize size = [text sizeWithAttributes:@{NSFontAttributeName: font}];
                     CALayer *parent = box.superlayer;
+                    CGFloat height = ceil(size.height) + 6;
                     [CATransaction begin];
                     [CATransaction setDisableActions:YES];
                     box.string = text;
                     box.contentsScale = parent.contentsScale;
-                    BOOL top_is_zero = parent.contentsAreFlipped;
-                    box.frame = CGRectMake(10, top_is_zero ? 10 : parent.bounds.size.height - 28, width, 18);
+                    box.frame = CGRectMake(10, parent.contentsAreFlipped ? 10 : parent.bounds.size.height - 10 - height, ceil(size.width) + 16, height);
                     [CATransaction commit];
                 });
             }
@@ -470,7 +541,7 @@ static void *get_metal_layer(NSView *view) {
     __block CALayer *layer = nil;
     on_main(^{
         layer = view.layer;
-        if (shows_fps && [layer isKindOfClass:[CAMetalLayer class]]) show_mac_state(layer);
+        if (shows_fps && [layer isKindOfClass:[CAMetalLayer class]]) show_status(layer);
     });
     return layer;
 }

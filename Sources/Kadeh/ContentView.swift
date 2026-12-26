@@ -147,7 +147,7 @@ private struct BottleView: View {
                 .help("Oyunların DirectX çizimlerini Mac'in ekran kartına çevirir. DXMT açık kaynak, D3DMetal Apple'ın. Biri bir oyunda sorun çıkarırsa ötekini dene. Değiştirmek için önce programları kapat.")
                 Toggle("FPS", isOn: $showsFPS)
                     .onChange(of: showsFPS, initial: true) { store.showsFPS = showsFPS }
-                    .help("Oyunun köşelerinde kare hızını ve Mac'in CPU, GPU, RAM, sıcaklık durumunu gösterir. DXMT veya D3DMetal ile çalışan oyunlarda, sonraki açılışta geçerli olur. Steam açıksa kapatıp aç.")
+                    .help("Oyunun sol üst köşesinde kare hızını ve Mac'in CPU, GPU, RAM, sıcaklık durumunu gösterir. DXMT veya D3DMetal ile çalışan oyunlarda, sonraki açılışta geçerli olur. Steam açıksa kapatıp aç.")
                 Toggle("Ayrıntılı log", isOn: $verbose)
                     .help("Sorun ararken aç. Programları yavaşlatabilir; sonraki çalıştırmada geçerli olur.")
             }

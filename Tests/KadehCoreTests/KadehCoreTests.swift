@@ -129,7 +129,7 @@ func dxmtSwitch() async throws {
         #expect(run.text.contains("pencere icerigi {{0, 0}, {632, 446}}, cizim alani {{0, 0}, {632, 446}}, gorunur 1"),
                 "\(run.text)")
     }
-    // FPS göstergesi yalnızca istenince ve Steam'in kendi programlarında değil. "metal-HUD" satırını gösterge gerçekten çalışınca yazar.
+    // FPS göstergesi yalnızca istenince ve Steam'in kendi programlarında değil.
     let steamLike = root.appending(path: "steamwebhelper.exe")
     try FileManager.default.copyItem(at: triangle(64), to: steamLike)
     for (on, program) in [(true, triangle(64)), (false, triangle(64)), (true, steamLike)] {
@@ -138,12 +138,23 @@ func dxmtSwitch() async throws {
         #expect(try await waitUntil { !run.isRunning })
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) { run.text.contains("TAMAM") })
-        #expect(run.text.contains("metal-HUD") == (on && program != steamLike))
-        // CPU, GPU, RAM ve sıcaklığın hepsi okunmuş olmalı (okunamayan "-" görünür)
-        let state = /Mac durumu CPU % ?\d+  GPU % ?\d+  RAM \d+\.\d\/\d+ GB  \d+°C/
-        #expect(run.text.contains(state) == (on && program != steamLike), "\(run.text)")
+        // Bütün değerler okunmuş olmalı (okunamayan "-" görünür)
+        let status = /gosterge: DXMT \| FPS \d+ \| En düşük \d+ \| CPU %\d+ \| GPU %\d+ \| RAM \d+\.\d\/\d+ GB \| Isı \d+°C/
+        #expect(run.text.contains(status) == (on && program != steamLike), "\(run.text)")
     }
     store.showsFPS = false
+
+    // Steam gibi çizen pencere (sahibi başka süreç) öndeyken tam hızda, önünde oyun varken yavaş olmalı
+    let menu = try store.launch([triangle(64).path, "100000", "yabanci"], title: "menü", in: bottle)
+    #expect(try await waitUntil { menu.text.contains("baska surecin penceresi") })
+    try await Task.sleep(for: .seconds(6))
+    #expect(!menu.text.contains("yavaslatildi"))
+    let game = try store.launch([triangle(64).path, "300"], title: "oyun", in: bottle)
+    #expect(try await waitUntil { menu.text.contains("arkada, yavaslatildi") })
+    #expect(try await waitUntil { !game.isRunning })
+    #expect(try await waitUntil { menu.text.contains("onde, tam hizda") }, "\(menu.text)")
+    await store.stop(bottle)
+    #expect(try await waitUntil(15) { store.busy.isEmpty })
 
     // Oyun içi video: Unreal çözücüye D3D11 ile bağlanır; DXMT NV12 bilmediği için bir zamanlar 0 kare geliyordu.
     let video = URL(filePath: #filePath).appending(path: "../../../tools/video").standardized
@@ -197,7 +208,7 @@ func d3dMetal() async throws {
         #expect(try await waitUntil { !run.isRunning })
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) {
-            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("metal-HUD") && run.text.contains("Mac durumu CPU")
+            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("gosterge: \(bits == 64 ? "D3DMetal" : "DXMT") | FPS")
                 && run.text.contains("cizim alani {{0, 0}, {632, 446}}, gorunur 1")
         }, "\(run.text)")
     }
