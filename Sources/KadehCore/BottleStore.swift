@@ -1,0 +1,198 @@
+import Foundation
+import Observation
+
+public struct Bottle: Identifiable, Hashable, Sendable {
+    public let url: URL
+    /// Kurulumu baştan sona bitti mi?
+    public let isReady: Bool
+    public var name: String { url.lastPathComponent }
+    public var id: String { name }
+}
+
+public enum KadehError: LocalizedError, Equatable {
+    case wineMissing, badName, nameTaken, setupFailed(String, Int32)
+
+    public var errorDescription: String? {
+        switch self {
+        case .wineMissing: "Wine bulunamadı. Önce scripts/setup-wine.sh çalıştırılmalı."
+        case .badName: "Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez."
+        case .nameTaken: "Bu isimde bir bottle zaten var."
+        case .setupFailed(let step, let code): "Bottle kurulamadı: \(step) adımı \(code) koduyla bitti."
+        }
+    }
+}
+
+@MainActor @Observable
+public final class BottleStore {
+    public private(set) var bottles: [Bottle] = []
+    public private(set) var runs: [Run] = []
+    /// Kurulumu süren bottle.
+    public private(set) var creating: String?
+    /// İçinde hâlâ bir Windows süreci olan bottle'lar.
+    public private(set) var busy: Set<String> = []
+
+    @ObservationIgnored private var watching: Set<String> = []
+    private let paths: Paths
+    private let wine: Wine
+    private static let marker = ".kadeh-hazir"
+
+    public init(paths: Paths = .standard) {
+        self.paths = paths
+        wine = Wine(paths: paths)
+        refresh()
+        // Uygulama kapalıyken açık kalmış programları tekrar tanı.
+        if wineInstalled { for bottle in bottles where bottle.isReady { watch(bottle) } }
+    }
+
+    public var wineInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.loader.path) }
+
+    public func refresh() {
+        let found = (try? FileManager.default.contentsOfDirectory(
+            at: paths.bottles, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+        bottles = found
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .map { Bottle(url: $0, isReady: FileManager.default.fileExists(atPath: $0.appending(path: Self.marker).path)) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Yeni bottle kurar. Aynı isimde yarım kalmış bir kurulum varsa onu tamamlar.
+    public func create(_ rawName: String) async throws {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, !name.hasPrefix("."), !name.contains(where: { "/:".contains($0) })
+        else { throw KadehError.badName }
+        guard wineInstalled else { throw KadehError.wineMissing }
+        guard creating == nil else { return }
+        let url = paths.bottles.appending(path: name)
+        guard !FileManager.default.fileExists(atPath: url.appending(path: Self.marker).path)
+        else { throw KadehError.nameTaken }
+
+        creating = name
+        defer { creating = nil; refresh() }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        refresh()
+        let log = try newLog(named: "\(name)-kurulum")
+
+        let steps: [(String, URL, [String])] = [
+            ("wineboot", wine.loader, ["wineboot", "--init"]),
+            // Çökme penceresi yerine çökmeyi kendimiz gösteriyoruz.
+            ("ayar", wine.loader, ["reg", "add", #"HKCU\Software\Wine\WineDbg"#, "/v", "ShowCrashDialog",
+                                    "/t", "REG_DWORD", "/d", "0", "/f"]),
+            // Kapalı tuttuğumuz kısayol aracını Wine her açılışta çağırıp loga hata yazmasın.
+            ("kısayol", wine.loader, ["reg", "add", #"HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices"#,
+                                      "/v", "winemenubuilder", "/d", "", "/f"]),
+            // Kayıt defteri diske yazılana kadar bekle.
+            ("bekleme", wine.server, ["-w"]),
+        ]
+        for (step, executable, arguments) in steps {
+            let code = try await wine.run(executable, arguments, prefix: url, log: log)
+            guard code == 0 else { throw KadehError.setupFailed(step, code) }
+        }
+        try Data().write(to: url.appending(path: Self.marker))
+    }
+
+    @discardableResult
+    public func launch(_ exe: URL, in bottle: Bottle, verbose: Bool = false) throws -> Run {
+        try launch([exe.path], title: exe.lastPathComponent, in: bottle,
+                   directory: exe.deletingLastPathComponent(), verbose: verbose)
+    }
+
+    /// `notepad` gibi Wine'ın kendi programları için.
+    @discardableResult
+    public func launch(_ command: [String], title: String, in bottle: Bottle,
+                       directory: URL? = nil, verbose: Bool = false) throws -> Run {
+        guard wineInstalled else { throw KadehError.wineMissing }
+        let log = try newLog(named: "\(bottle.name)-\(title)")
+        let run = Run(title: title, bottle: bottle.name, logFile: log)
+        run.tail = try LogTail(url: log) { [weak run] text in
+            // Task yerine ana kuyruk: parçaların sırası garanti olsun.
+            DispatchQueue.main.async { MainActor.assumeIsolated { run?.append(text) } }
+        }
+        busy.insert(bottle.name)
+        runs.insert(run, at: 0)
+        trimRuns(of: bottle.name)
+        do {
+            run.process = try wine.start(
+                wine.loader, command, prefix: bottle.url, log: log, directory: directory, verbose: verbose
+            ) { [weak self] code, reason in
+                Task { @MainActor in await self?.finished(run, in: bottle, code: code, reason: reason) }
+            }
+        } catch {
+            run.state = .failed(error.localizedDescription)
+            watch(bottle)
+        }
+        return run
+    }
+
+    /// Bottle içindeki bütün Windows programlarını kapatır.
+    public func stop(_ bottle: Bottle) async {
+        let active = runs.filter { $0.bottle == bottle.name && $0.isRunning }
+        for run in active { run.stopRequested = true }
+        _ = try? await wine.run(wine.server, ["-k"], prefix: bottle.url)
+        // Program tam açılırken durdurulduysa sunucu henüz yoktur; süreci doğrudan kapat.
+        for run in active where run.process?.isRunning == true {
+            try? await Task.sleep(for: .seconds(2))
+            if run.process?.isRunning == true {
+                run.process?.terminate()
+                _ = try? await wine.run(wine.server, ["-k"], prefix: bottle.url)
+            }
+        }
+        watch(bottle)
+    }
+
+    private func finished(_ run: Run, in bottle: Bottle, code: Int32, reason: Process.TerminationReason) async {
+        // Karar vermeden önce logun sonunu oku; çökme satırı orada olabilir.
+        let crashInLog = await run.tail?.drain() ?? false
+        run.process = nil
+        if run.stopRequested {
+            run.state = .stopped
+        } else if reason == .uncaughtSignal || (crashInLog && code != 0) {
+            // Mac çıkış kodunun yalnızca son 8 bitini verir: 0xC0000005 burada 5 görünür.
+            run.state = .crashed(code)
+        } else {
+            run.state = .exited(code)
+        }
+        watch(bottle)
+    }
+
+    /// Bottle'daki son süreç kapanınca haber alır. `wineserver -w` beklerken CPU harcamaz.
+    private func watch(_ bottle: Bottle) {
+        guard watching.insert(bottle.name).inserted else { return }
+        Task {
+            // Sunucu yoksa hemen döner; o zaman bottle hiç "meşgul" görünmesin.
+            let mark = Task {
+                try await Task.sleep(for: .milliseconds(500))
+                busy.insert(bottle.name)
+            }
+            _ = try? await wine.run(wine.server, ["-w"], prefix: bottle.url)
+            mark.cancel()
+            watching.remove(bottle.name)
+            guard !runs.contains(where: { $0.bottle == bottle.name && $0.isRunning }) else { return }
+            busy.remove(bottle.name)
+            for run in runs where run.bottle == bottle.name {
+                run.tail?.stop()
+                run.tail = nil
+            }
+        }
+    }
+
+    private func trimRuns(of bottle: String) {
+        let finished = runs.filter { $0.bottle == bottle && !$0.isRunning }
+        let extra = Set(finished.dropFirst(9).map(\.id))
+        runs.removeAll { extra.contains($0.id) }
+    }
+
+    private func newLog(named name: String) throws -> URL {
+        let files = FileManager.default
+        try files.createDirectory(at: paths.logs, withIntermediateDirectories: true)
+        // İsimler tarihle başladığı için alfabetik sıra zaman sırasıdır. En yeni 30 log kalır.
+        let old = try files.contentsOfDirectory(atPath: paths.logs.path).filter { $0.hasSuffix(".log") }.sorted()
+        for file in old.dropLast(29) { try? files.removeItem(at: paths.logs.appending(path: file)) }
+
+        let stamp = Date.now.formatted(.verbatim(
+            "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)_\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))-\(minute: .twoDigits)-\(second: .twoDigits)-\(secondFraction: .fractional(3))",
+            timeZone: .current, calendar: Calendar(identifier: .gregorian)))
+        let url = paths.logs.appending(path: "\(stamp)_\(name.replacing("/", with: "-")).log")
+        try Data().write(to: url)
+        return url
+    }
+}

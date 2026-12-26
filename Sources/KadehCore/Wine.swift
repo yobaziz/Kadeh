@@ -1,0 +1,88 @@
+import Foundation
+
+/// Uygulamanın kullandığı klasörler.
+public struct Paths: Sendable {
+    public let wine: URL
+    public let bottles: URL
+    public let logs: URL
+
+    public init(wine: URL, bottles: URL, logs: URL) {
+        self.wine = wine
+        self.bottles = bottles
+        self.logs = logs
+    }
+
+    public static let standard: Paths = {
+        let library = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library")
+        let root = library.appending(path: "Application Support/Kadeh")
+        return Paths(
+            wine: root.appending(path: "Runtime/wine"),
+            bottles: root.appending(path: "Bottles"),
+            logs: library.appending(path: "Logs/Kadeh")
+        )
+    }()
+}
+
+/// Wine komutlarını başlatan ince katman.
+struct Wine: Sendable {
+    let paths: Paths
+
+    var loader: URL { paths.wine.appending(path: "bin/wine") }
+    var server: URL { paths.wine.appending(path: "bin/wineserver") }
+
+    func environment(prefix: URL, verbose: Bool) -> [String: String] {
+        // Bütün ortamı devretmek yerine yalnızca gerekenleri veriyoruz: her açılış aynı davransın.
+        let inherited = ProcessInfo.processInfo.environment
+        var env = [String: String]()
+        for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "PATH"] {
+            env[key] = inherited[key]
+        }
+        env["LANG"] = env["LANG"] ?? "\(Locale.current.identifier(.icu)).UTF-8"
+        env["WINEPREFIX"] = prefix.path
+        // Hatalar her zaman görünür. "fixme" satırları çok ve yavaşlatıcı; yalnızca ayrıntılı logda açık.
+        env["WINEDEBUG"] = verbose ? "" : "fixme-all"
+        env["MVK_CONFIG_LOG_LEVEL"] = verbose ? "3" : "1"
+        // Mac'e kendiliğinden kısayol eklemesin.
+        env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
+        return env
+    }
+
+    /// Süreci başlatır. Çıktı doğrudan log dosyasına gider; uygulama kapansa da Wine etkilenmez.
+    func start(
+        _ executable: URL, _ arguments: [String], prefix: URL, log: URL?,
+        directory: URL? = nil, verbose: Bool = false,
+        onExit: @escaping @Sendable (Int32, Process.TerminationReason) -> Void
+    ) throws -> Process {
+        let output: FileHandle
+        if let log {
+            let fd = open(log.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+            guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        } else {
+            output = .nullDevice
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment(prefix: prefix, verbose: verbose)
+        process.currentDirectoryURL = directory ?? prefix
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = output
+        process.terminationHandler = { onExit($0.terminationStatus, $0.terminationReason) }
+        try process.run()
+        return process
+    }
+
+    func run(_ executable: URL, _ arguments: [String], prefix: URL, log: URL? = nil) async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            do {
+                _ = try start(executable, arguments, prefix: prefix, log: log) { code, _ in
+                    continuation.resume(returning: code)
+                }
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+}
