@@ -51,6 +51,13 @@ func wineEndToEnd() async throws {
     #expect(try await waitUntil { !sevenRun.isRunning })
     #expect(sevenRun.state == .exited(7))
 
+    // Steam'in "güncellendim, yeniden açılıyorum" kodu hata sayılmaz; başka programda sayılır
+    for (title, expected) in [("Steam", Run.State.restarted), ("başka", .exited(42))] {
+        let run = try store.launch(["cmd", "/c", "exit 42"], title: title, in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == expected)
+    }
+
     // Çökme
     let crash = folder.appending(path: "cok.exe")
     try TinyExe.write(TinyExe.crash, to: crash)
@@ -118,6 +125,15 @@ func dxmtSwitch() async throws {
         // Renk testi program belleğini okur; çizim alanının pencereyi gerçekten kapladığını köprü söyler.
         #expect(run.text.contains("pencere icerigi {{0, 0}, {632, 446}}, cizim alani {{0, 0}, {632, 446}}, gorunur 1"),
                 "\(run.text)")
+    }
+    // Steam gibi: pencereyi bir süreç açar, içini başka bir süreç çizer. Hem alt pencere hem pencerenin kendisi.
+    for (mode, area) in [("yabanci", "{{80, 60}, {400, 300}}"), ("dogrudan", "{{0, 0}, {632, 446}}")] {
+        let run = try store.launch([triangle(64).path, "60", mode], title: "yabancı", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) {
+            run.text.contains("baska surecin penceresi, alan \(area), pencere {632, 446}") && run.text.contains("TAMAM")
+        }, "\(run.text)")
     }
     await store.stop(bottle)
     #expect(try await waitUntil(15) { store.busy.isEmpty })

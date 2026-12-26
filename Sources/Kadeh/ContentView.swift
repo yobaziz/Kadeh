@@ -29,7 +29,9 @@ struct ContentView: View {
                 ContentUnavailableView("Wine bulunamadı", systemImage: "exclamationmark.triangle",
                                        description: Text("Proje klasöründeki scripts/setup-wine.sh dosyasını çalıştır."))
             } else if let bottle = selected {
-                if store.creating == bottle.name {
+                if store.installingSteam == bottle.name {
+                    ProgressView("Steam indiriliyor ve kuruluyor…")
+                } else if store.creating == bottle.name {
                     ProgressView("“\(bottle.name)” kuruluyor, yaklaşık 20 saniye sürer…")
                 } else if bottle.isReady {
                     BottleView(store: store, bottle: bottle, error: $error).id(bottle.name)
@@ -45,7 +47,7 @@ struct ContentView: View {
                                        description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
             }
         }
-        .frame(minWidth: 760, minHeight: 400)
+        .frame(minWidth: 860, minHeight: 400)
         .alert("Yeni bottle", isPresented: $askingName) {
             TextField("İsim", text: $newName)
             Button("Oluştur") { create(newName) }
@@ -93,6 +95,7 @@ private struct BottleView: View {
     @AppStorage("ayrintiliLog") private var verbose = false
     @State private var shown: Run.ID?
     @State private var stopping = false
+    @State private var openingSteam = false
 
     private var runs: [Run] { store.runs.filter { $0.bottle == bottle.name } }
     private var run: Run? { runs.first { $0.id == shown } ?? runs.first }
@@ -105,6 +108,8 @@ private struct BottleView: View {
                 Button("Not Defteri") {
                     start { try store.launch(["notepad"], title: "Not Defteri", in: bottle, verbose: verbose) }
                 }
+                Button(bottle.hasSteam ? "Steam'i Aç" : "Steam Kur", action: steam)
+                    .disabled(openingSteam || store.installingSteam != nil)
                 Button("Hepsini Durdur", systemImage: "stop.fill") {
                     stopping = true
                     Task { await store.stop(bottle); stopping = false }
@@ -143,7 +148,25 @@ private struct BottleView: View {
         panel.prompt = "Çalıştır"
         panel.allowedContentTypes = [UTType(filenameExtension: "exe")].compactMap { $0 }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        start { try store.launch(url, in: bottle, verbose: verbose) }
+        if url.standardizedFileURL.path.lowercased() == bottle.steam.standardizedFileURL.path.lowercased() {
+            steam()
+        } else {
+            start { try store.launch(url, in: bottle, verbose: verbose) }
+        }
+    }
+
+    private func steam() {
+        openingSteam = true
+        Task {
+            defer { openingSteam = false }
+            do {
+                if bottle.hasSteam {
+                    shown = try await store.launchSteam(in: bottle, verbose: verbose).id
+                } else {
+                    try await store.installSteam(in: bottle)
+                }
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     private func setDXMT(_ on: Bool) {
@@ -173,6 +196,7 @@ private struct StatusLine: View {
         switch run.state {
         case .running: ("circle.fill", .green)
         case .exited(0): ("checkmark.circle.fill", .secondary)
+        case .restarted: ("arrow.clockwise.circle.fill", .green)
         case .stopped: ("stop.circle.fill", .secondary)
         case .exited, .crashed, .failed: ("xmark.octagon.fill", .red)
         }

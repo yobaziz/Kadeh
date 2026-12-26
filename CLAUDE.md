@@ -1,7 +1,7 @@
 # Kadeh
 
 Apple Silicon Mac için küçük, CrossOver benzeri bir SwiftUI uygulaması.
-Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **hafiflik ve stabilite birlikte**.
+Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi çakışırsa stabiliteyi seç.
 
 ## Komutlar
 - `scripts/setup-wine.sh` – Wine'ı uygulamanın klasörüne kopyalar (bir kez)
@@ -40,11 +40,20 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **hafiflik ve st
   Bu fonksiyonlar normal Mac çağrı düzenini kullanır (`ms_abi` değil).
 - Üçgenin renk testi ekranda görünmeyi **kanıtlamaz**. Logdaki `kopru: ... cizim alani` satırına da bak: 0x0 ise görüntü yoktur.
 - DXMT yalnızca DirectX 10 ve 11 içindir; DX9 ve DX12 kapsam dışı. nvapi/nvngx bilerek kurulmadı.
-- DXMT başka bir sürece ait pencereye çizemez. Steam arayüzü (CEF) bu yüzden siyah kalabilir; 3. aşamanın konusu.
+
+### Steam
+- Steam'de pencereyi bir süreç açar, içini başka bir süreç (GPU süreci) çizer. Siyah pencerenin sebebi buydu. Steam'in dosyaları **değiştirilmez**; güncellenince bozulmasın.
+- Düzeltme üç parça:
+  1. `steamwebhelper.exe` için `dcomp` kapalı (kayıt defteri, `AppDefaults`). Yoksa GPU süreci 3 kez çöküp vazgeçiyor.
+  2. `setup-dxmt.sh` DXMT'nin 64 bit `d3d11.dll` dosyasındaki "başka süreç" reddini atlar (6 bayt, sürüme özel, uymazsa durur).
+  3. Köprü görüntüyü CAContext ile dışa verir, Wine'ın kendi `WM_MACDRV_CREATE_REMOTE_LAYER` mesajıyla pencerenin sahibine gösterir.
+- Retina modu (Wine `RetinaMode`) bu yolda hesaba katılmadı; açılırsa yerleşim kayabilir.
+- Örnek projenin yolu (steamwebhelper'ı sarmalayıcıyla değiştirip `--single-process`) kullanılmadı: her Steam güncellemesinde bozulabilir.
+- Kontrol: Steam klasöründe `logs/cef_log.txt` içinde "has crashed" olmamalı, Kadeh logunda "baska surecin penceresi" görünmeli.
 
 ## Aşamalar
 1. ✅ Bottle oluşturma/seçme, .exe çalıştırma, canlı log, çıkış kodu
 2. ✅ DXMT'yi bottle bazında açıp kapatma, küçük DX11 programıyla test
-3. Steam kurulumu ve siyah pencere düzeltmesi (örnek: github.com/notpop/steam-on-m1-wine)
+3. ✅ Steam kurulumu ve siyah pencere düzeltmesi (örnek: github.com/notpop/steam-on-m1-wine)
 
 Her aşamada: derle, çalıştır, logu oku, düzelt, commit at, kullanıcıya neyi deneyeceğini söyle.

@@ -26,6 +26,12 @@ for arch in x86_64 i386; do
     done
 done
 
+# DXMT, başka sürece ait pencereyi baştan reddeder; köprü bunu desteklediği için o tek kontrol atlanır
+# (Steam arayüzü 64 bit olduğundan yalnızca 64 bit dosyada). Bayt dizisi tam bir kez geçmezse kurulum durur.
+perl -0777 -i -pe '
+    $n = s/\x39\x84\x24\xa4\0\0\0\K\x0f\x85\xf5\x0b\0\0/\x66\x0f\x1f\x44\0\0/g;
+    END { die "DXMT yamasi uymadi\n" unless $n == 1 }' "$LIB/x86_64-windows/d3d11.dll"
+
 # Asıl DXMT kütüphanesinin adı değişir, köprü onun yerine geçer ve onu yükler.
 REAL="$LIB/x86_64-unix/winemetal-dxmt.so"
 cp "$TMP/dxmt/x86_64-unix/winemetal.so" "$REAL"

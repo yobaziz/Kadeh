@@ -9,15 +9,21 @@ public struct Bottle: Identifiable, Hashable, Sendable {
     public let usesDXMT: Bool
     public var name: String { url.lastPathComponent }
     public var id: String { name }
+
+    public var steam: URL { url.appending(path: "drive_c/Program Files (x86)/Steam/steam.exe") }
+    public var hasSteam: Bool { FileManager.default.fileExists(atPath: steam.path) }
 }
 
 public enum KadehError: LocalizedError, Equatable {
     case wineMissing, dxmtMissing, badName, nameTaken, busy, setupFailed(String, Int32)
+    case steamDownload, steamSetup(Int32)
 
     public var errorDescription: String? {
         switch self {
         case .wineMissing: "Wine bulunamadı. Önce scripts/setup-wine.sh çalıştırılmalı."
         case .dxmtMissing: "DXMT bulunamadı. Önce scripts/setup-dxmt.sh çalıştırılmalı."
+        case .steamDownload: "Steam kurulum dosyası Valve'dan indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
+        case .steamSetup(let code): "Steam kurulamadı (kod \(code)). Ayrıntı log dosyasında."
         case .busy: "Önce bu bottle'daki programları kapat."
         case .badName: "Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez."
         case .nameTaken: "Bu isimde bir bottle zaten var."
@@ -34,6 +40,9 @@ public final class BottleStore {
     public private(set) var creating: String?
     /// İçinde hâlâ bir Windows süreci olan bottle'lar.
     public private(set) var busy: Set<String> = []
+
+    /// Steam kurulumu süren bottle.
+    public private(set) var installingSteam: String?
 
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
@@ -155,6 +164,60 @@ public final class BottleStore {
         return run
     }
 
+    // MARK: Steam
+
+    private static let steamTitle = "Steam"
+    private static let steamSetupURL = URL(string: "https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe")!
+
+    /// Steam'i Valve'ın kendi adresinden indirip bottle'a kurar, DXMT'yi açar.
+    public func installSteam(in bottle: Bottle) async throws {
+        guard installingSteam == nil else { return }
+        guard !busy.contains(bottle.name) else { throw KadehError.busy }
+        guard wineInstalled else { throw KadehError.wineMissing }
+        try setDXMT(true, for: bottle)
+        installingSteam = bottle.name
+        defer { installingSteam = nil; refresh() }
+
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "kadeh-steam-\(UUID().uuidString)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let setup = folder.appending(path: "SteamSetup.exe")
+        do {
+            let (data, response) = try await URLSession.shared.data(from: Self.steamSetupURL)
+            // "MZ": Windows programlarının ilk iki baytı. Hata sayfası indirdiysek burada anlaşılır.
+            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count > 1_000_000, data.starts(with: [0x4D, 0x5A])
+            else { throw KadehError.steamDownload }
+            try data.write(to: setup)
+        } catch { throw KadehError.steamDownload }
+
+        let log = try newLog(named: "\(bottle.name)-steam-kurulum")
+        try await applySteamFix(to: bottle, log: log)
+        let code = try await wine.run(wine.loader, [setup.path, "/S"], prefix: bottle.url, log: log)
+        guard bottle.hasSteam else { throw KadehError.steamSetup(code) }
+    }
+
+    @discardableResult
+    public func launchSteam(in bottle: Bottle, verbose: Bool = false) async throws -> Run {
+        // Siyah pencere düzeltmesi köprüde; DXMT kapalıyken çalışmaz.
+        if bottles.first(where: { $0.name == bottle.name })?.usesDXMT != true { try setDXMT(true, for: bottle) }
+        try await applySteamFix(to: bottle, log: nil)
+        return try launch([bottle.steam.path], title: Self.steamTitle, in: bottle,
+                          directory: bottle.steam.deletingLastPathComponent(), verbose: verbose)
+    }
+
+    /// Steam arayüzü (steamwebhelper) Wine'da eksik olan DirectComposition'ı deneyip çöküyor.
+    /// Yalnızca onun için kapatınca normal pencereye çizer. Oyunlar etkilenmez.
+    private func applySteamFix(to bottle: Bottle, log: URL?) async throws {
+        let registry = (try? String(contentsOf: bottle.url.appending(path: "user.reg"), encoding: .utf8)) ?? ""
+        guard !registry.contains(#"AppDefaults\\steamwebhelper.exe\\DllOverrides"#) else { return }
+        let code = try await wine.run(wine.loader, [
+            "reg", "add", #"HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides"#,
+            "/v", "dcomp", "/t", "REG_SZ", "/d", "", "/f",
+        ], prefix: bottle.url, log: log)
+        guard code == 0 else { throw KadehError.steamSetup(code) }
+    }
+
     /// Bottle içindeki bütün Windows programlarını kapatır.
     public func stop(_ bottle: Bottle) async {
         let active = runs.filter { $0.bottle == bottle.name && $0.isRunning }
@@ -177,6 +240,9 @@ public final class BottleStore {
         run.process = nil
         if run.stopRequested {
             run.state = .stopped
+        } else if run.title == Self.steamTitle && code == 42 {
+            // Steam güncellemeden sonra bilerek 42 ile çıkar ve kendini yeniden açar.
+            run.state = .restarted
         } else if reason == .uncaughtSignal || (crashInLog && code != 0) {
             // Mac çıkış kodunun yalnızca son 8 bitini verir: 0xC0000005 burada 5 görünür.
             run.state = .crashed(code)

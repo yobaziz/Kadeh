@@ -9,6 +9,8 @@ public final class Run: Identifiable {
         case exited(Int32)
         case crashed(Int32)
         case stopped
+        /// Program kendini güncelleyip yeniden başlattı; yeni süreç bottle'da sürüyor.
+        case restarted
         case failed(String)
     }
 
@@ -49,6 +51,7 @@ public final class Run: Identifiable {
         case .exited(let code): "Hata (kod \(code))"
         case .crashed(let code): "Çöktü (kod \(code))"
         case .stopped: "Durduruldu"
+        case .restarted: "Güncellendi ve yeniden başladı"
         case .failed(let reason): "Başlatılamadı: \(reason)"
         }
     }

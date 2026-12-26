@@ -1,5 +1,7 @@
 // DX11 deneme programı: koyu mavi zeminde dönen renkli bir üçgen çizer.
 // "ucgen.exe 120" 120 kare çizip kapanır ve ortadaki rengi kontrol eder.
+// "ucgen.exe 120 yabanci" pencereyi açar, içine çizmesi için ikinci bir süreç başlatır.
+// "ucgen.exe 120 dogrudan" aynısı, ama alt pencere açmadan doğrudan ötekinin penceresine çizer (Steam gibi).
 #define UNICODE
 #include <windows.h>
 #include <d3d11.h>
@@ -50,8 +52,32 @@ int main(int argc, char **argv) {
     wc.lpszClassName = L"ucgen";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClass(&wc);
-    HWND window = CreateWindow(L"ucgen", L"DX11 ucgen", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    bool foreign = argc > 2 && (!strcmp(argv[2], "yabanci") || !strcmp(argv[2], "dogrudan"));
+    HWND parent = argc > 3 ? (HWND)(ULONG_PTR)strtoull(argv[3], nullptr, 10) : nullptr;
+    HWND window = parent && !strcmp(argv[2], "ic-dogrudan") ? parent : parent
+        ? CreateWindow(L"ucgen", L"", WS_CHILD | WS_VISIBLE, 80, 60, 400, 300, parent, nullptr, wc.hInstance, nullptr)
+        : CreateWindow(L"ucgen", L"DX11 ucgen", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                100, 100, 640, 480, nullptr, nullptr, wc.hInstance, nullptr);
+    if (foreign) {
+        char self[MAX_PATH], line[MAX_PATH + 64];
+        GetModuleFileNameA(nullptr, self, MAX_PATH);
+        snprintf(line, sizeof(line), "\"%s\" %d %s %llu", self, limit,
+                 strcmp(argv[2], "dogrudan") ? "ic" : "ic-dogrudan", (unsigned long long)(ULONG_PTR)window);
+        STARTUPINFOA si = {sizeof(si)};
+        PROCESS_INFORMATION pi;
+        if (!CreateProcessA(nullptr, line, nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 3;
+        for (MSG msg;;) {
+            if (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0) break;
+            while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { TerminateProcess(pi.hProcess, 0); return 0; }
+                TranslateMessage(&msg);
+                DispatchMessage(&msg);
+            }
+        }
+        DWORD code = 3;
+        GetExitCodeProcess(pi.hProcess, &code);
+        return (int)code;
+    }
     RECT r;
     GetClientRect(window, &r);
 
