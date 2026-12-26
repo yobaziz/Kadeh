@@ -47,7 +47,7 @@ perl tools/d3dmetal/yama.pl "$LIB"
 codesign --force --sign - "$LIB/x86_64-unix/ntdll.so" 2>/dev/null
 CLANG=(clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -Wall -Wno-deprecated-declarations -fvisibility=hidden -dynamiclib)
 "${CLANG[@]}" -install_name @rpath/kadeh.so -o "$LIB/x86_64-unix/kadeh.so" tools/d3dmetal/kadeh.m
-"${CLANG[@]}" -install_name @rpath/kadeh-kopru.so -framework Cocoa -framework IOKit -framework Metal -framework QuartzCore \
+"${CLANG[@]}" -install_name @rpath/kadeh-kopru.so -framework Cocoa -framework IOKit -framework Metal -framework MetalFX -framework QuartzCore \
     -o "$LIB/x86_64-unix/kadeh-kopru.so" tools/kopru/kopru.m
 
 rm -rf "$TARGET"

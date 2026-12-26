@@ -232,6 +232,33 @@ func d3dMetal() async throws {
     #expect(try await waitUntil { !run.isRunning })
     #expect(try await waitUntil(3) { run.text.contains("kare 60") && run.text.contains("TAMAM") }, "\(run.text)")
 
+    // Büyütme: oyun küçük ekran görür, köprü MetalFX ile büyütür; fare doğru yere düşer; kapanınca ekran eski boyuna döner.
+    let game = root.appending(path: "oyun.exe")
+    var program = try Data(contentsOf: triangle(64))
+    let header = Int(program[0x3c]) | Int(program[0x3d]) << 8
+    program[header + 0x5c] = 2  // konsol programı yerine pencereli program (oyunlar gibi)
+    try program.write(to: game)
+    let mouse = URL(filePath: #filePath).appending(path: "../../../tools/fare/fare.exe").standardized
+    func screenWidth() async throws -> Int {
+        let run = try store.launch([mouse.path, "1"], title: "ekran", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(try await waitUntil(3) { run.text.contains("ekran ") })
+        return try #require(run.text.firstMatch(of: /ekran (\d+)x\d+/).flatMap { Int($0.1) })
+    }
+    let full = try await screenWidth()
+    var widths = [full]
+    for mode in [Upscaling.quality, .balanced, .performance] {
+        store.upscaling = mode
+        widths.append(try await screenWidth())
+        let run = try store.launch([game.path, "120"], title: "büyütme", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) { run.text.contains("TAMAM") && run.text.contains(/buyutme 632x446 -> \d+x\d+ MetalFX/) }, "\(run.text)")
+    }
+    #expect(widths == widths.sorted(by: >) && Set(widths).count == 4, "\(widths)")
+    store.upscaling = .off
+    #expect(try await screenWidth() == full)
+
     // Steam arayüzü dosyaları: D3DMetal'de yerine konur, DXMT'de kaldırılır, Steam'in kendi dosyasına dokunulmaz.
     let wine = Wine(paths: testPaths(root)), steam = root.appending(path: "Steam")
     let cef = steam.appending(path: "bin/cef/cef.win64")

@@ -53,7 +53,9 @@ public final class BottleStore {
     /// Oyunun köşesindeki gösterge ve fps sınırı (0: yok). DXMT veya D3DMetal ile çizen programlarda, açıkken de geçerli olur.
     @ObservationIgnored public var overlay = Overlay.off { didSet { saveGameSettings() } }
     @ObservationIgnored public var fpsLimit = 0 { didSet { saveGameSettings() } }
-    private func saveGameSettings() { wine.writeGameSettings(overlay: overlay, fpsLimit: fpsLimit) }
+    /// Yalnızca D3DMetal kullanan 64 bit oyunlarda; oyunun bir sonraki açılışında geçerli olur.
+    @ObservationIgnored public var upscaling = Upscaling.off { didSet { saveGameSettings() } }
+    private func saveGameSettings() { wine.writeGameSettings(overlay: overlay, fpsLimit: fpsLimit, upscaling: upscaling) }
 
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths

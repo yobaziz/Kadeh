@@ -47,7 +47,7 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - 1080p 47 fps, 720p 72 fps. Oyun içinde gölge+SSAO+AA kapalı/açık: 71/21 fps (tek ölçüm). Kazanç oyunun kendi çözünürlük ve efekt ayarında.
 - Aynı ölçümde fare tek başına menüde fps düşürmedi (47 sabit); oyuna girince düşüyor.
 - MetalFX (`DXMT_METALFX_SPATIAL_SWAPCHAIN`) eklenmedi: Unity çerçevesiz tam ekranda zaten hep 1080p yüzeye çizip kendi büyütüyor, faydası görülmedi.
-- Gösterge (Kapalı/Sade/Orta/Detaylı) ve FPS sınırı (Yok/30/45/60): Kadeh `Bottles/.oyun-ayari` dosyasına yazar (`<gösterge> <sınır>`), köprü saniyede bir okur; oyun açıkken de değişir. Yolu `KADEH_AYAR` ile gider. Adı "steam" ile başlayan programlar atlanır. Gösterge açıkken loga saniyede bir `gosterge:` satırı düşer. Detaylı modun hıza etkisi ölçülemedi (aynı koşuda açıp kapatarak, ikisi de 70-75 fps).
+- Gösterge (Kapalı/Sade/Orta/Detaylı) ve FPS sınırı (Yok/30/45/60): Kadeh `Bottles/.oyun-ayari` dosyasına yazar (`<gösterge> <sınır> <büyütme>`), köprü saniyede bir okur; oyun açıkken de değişir. Yolu `KADEH_AYAR` ile gider. Adı "steam" ile başlayan programlar atlanır. Gösterge açıkken loga saniyede bir `gosterge:` satırı düşer. Detaylı modun hıza etkisi ölçülemedi (aynı koşuda açıp kapatarak, ikisi de 70-75 fps).
 - **Fansız Mac'te asıl düşman ısı:** uçak pistte dururken bile DXMT 35 sn 40 fps verip 20'ye iniyor; o anda macOS işlemciyi ~4 kat yavaşlatıyor (sabit bir hesap 85 ms yerine 350+ ms), sıcaklık göstergesi ~60°C'de kalıyor. `thermalState` bunu göstermiyor (1'de kalıyor). Eski/yeni köprü sıcak Mac'te aynı (30/28 fps).
 - FPS sınırı buna iyi geliyor: D3DMetal + 45, sıcak Mac'te toparlanıp son 90 sn 45'te kaldı; DXMT + 30 bir dakikadan uzun tuttu, sonra hafif düştü. Önerilen: D3DMetal + 45.
 - Apple'ın hazır göstergesi yalnızca geliştirirken: `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`. Ona satır eklemek (`addLabel:after:`) güvenilmez; katmanın `developerHUDProperties` ayarı tek başına hiçbir şey göstermez.
@@ -68,6 +68,15 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Yama yalnızca Wine Staging 11.16 içindir; baytlar uymazsa durur. Wine değişirse adresleri ve `kadeh.def`'i yeniden çıkar.
 - 64 bit oyunlar D3DMetal, 32 bit oyunlar DXMT kullanır. Steam arayüzü (başka sürecin penceresi) D3DMetal ile çizemez: `steamwebhelper.exe` klasörüne DXMT kopyası konur, AppDefaults ile `native,builtin`. DXMT seçilince kopya kaldırılır.
 - İlk açılış yavaş olabilir: Rosetta yeni dosyaları bir kez çevirir.
+
+### Büyütme (Kapalı / Kalite / Dengeli / Performans)
+- Oyun ekranı küçük sanır, küçük çizer; köprü son kareyi MetalFX (spatial) ile pencere boyuna büyütür. Hedef yükseklik ekranın %83 / %67 / %53'ü; Mac'in kip listesinden aynı biçimdeki en yakını seçilir (1080p'de 900p, 720p, 576p). Yazılar ve menüler de küçük çizilip büyür.
+- Yalnızca D3DMetal + 64 bit. Ayarı `kadeh.dll` uygular: oyunun ilk komutundan önce `EmulateModeset=Y` yazar (Wine'ın kendi özelliği, Mac'in gerçek kipi değişmez) ve ekran kipini `CDS_FULLSCREEN` ile küçültür. Oyun kapanınca, çökse bile, Wine eski hâline döndürür (denendi). Oyun açıkken değişmez, yeniden açmak gerekir.
+- Atlanan programlar: konsol programları, `C:\windows`, Steam'in kendisi (steamapps/common dışı), adında "crash" geçenler.
+- Köprü oyuna küçük dokulu vekil kare (`KadehDrawable`) verir, `presentDrawable` anında büyütür. MetalFX kurulamazsa Mac düz büyütür.
+- Fare: gerçek farenin yeri doğru çevrilir (`tools/fare`). Wine'ın `SendInput` mutlak konumu ise bu kipte iki kez küçülür; deneme tıklamasında `SetCursorPos` kullan.
+- Ölçüm (26.12.2026, Aviassembly, pistte, D3DMetal, 1080p, sınırsız): Kapalı 76, Kalite 84, Dengeli 99, Performans ~115 fps.
+- Hız her oyunda artmaz: darboğaz işlemciyse (ya da ısı) fark küçük kalır.
 
 ### Oyun içi videolar
 - DXMT 0.81 NV12 biçimini bilmiyor (istek açık: 3Shain/dxmt#229). `setup-dxmt.sh`, `winegstreamer.dll` içinde çözücünün D3D11 sözünü 1'den 0'a çevirir; oyun videoyu normal bellekten alır. Yalnızca `wine-dxmt` kopyasında.
@@ -98,6 +107,6 @@ Her aşamada: derle, çalıştır, logu oku, düzelt, commit at, kullanıcıya n
 
 ## Sonraya bırakılanlar (kullanıcı "şu an değil" dedi, istemeden başlama)
 - Oyunun üstünde açılan, Steam Deck'teki gibi ayrı bir hızlı ayar arayüzü.
-- Her oyunda çalışan Metal büyütme (MetalFX). DXMT'nin hazır anahtarı Unity'de fayda göstermedi, ayrı çözüm gerekir.
+- DXMT'de büyütme (şimdilik yalnızca D3DMetal) ve oyunun kendi DLSS seçeneğini MetalFX'e bağlama (GPTK'nın nvngx/nvapi parçaları).
 - Metal kare üretme (frame generation).
 - Bilinen küçük sorun: Steam menüleri ve pencere taşıma hafif takılıyor.

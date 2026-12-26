@@ -15,7 +15,7 @@ struct LogView: NSViewRepresentable {
         view.isRichText = false
         view.usesFindBar = true
         view.textContainerInset = NSSize(width: 6, height: 6)
-        scroll.borderType = .lineBorder
+        scroll.borderType = .noBorder
         return scroll
     }
 

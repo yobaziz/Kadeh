@@ -13,6 +13,7 @@
 #import <Cocoa/Cocoa.h>
 #import <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -104,14 +105,17 @@ static struct win_data *get_win_data(void *hwnd) {
 
 static void release_win_data(struct win_data *data) { free(data); }
 
-static BOOL attach(NSView *view, void *root, Point32 origin, Rect32 client) {
+// EmulateModeset açıkken oyun ekranı küçük sanır, Mac penceresi ise gerçek boydadır (bkz. Kadeh'in "Büyütme" ayarı).
+// Çizim alanı pencerenin Windows'a görünen içinden (frame) gerçek içine aynı oranla taşınır.
+static BOOL attach(NSView *view, void *root, Rect32 frame, Rect32 client) {
     for (NSWindow *window in NSApp.windows) {
         if (![window respondsToSelector:@selector(hwnd)] || [(id)window hwnd] != root) continue;
         CGFloat scale = view.layer.contentsScale;
         NSRect content = [window contentRectForFrameRect:window.frame];
-        CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(content);
-        view.frame = NSMakeRect(origin.x / scale - content.origin.x, origin.y / scale - top,
-                                client.right / scale, client.bottom / scale);
+        // frame: çizilen pencerenin kök pencere içindeki yeri; right/bottom kök pencerenin içi.
+        CGFloat wide = content.size.width * scale / MAX(frame.right, 1), high = content.size.height * scale / MAX(frame.bottom, 1);
+        CGFloat zoom = MIN(wide, high) > 1.05 ? MIN(wide, high) : 1;
+        view.frame = NSMakeRect(frame.left * zoom / scale, frame.top * zoom / scale, client.right * zoom / scale, client.bottom * zoom / scale);
         if (NSIsEmptyRect(view.frame)) view.frame = window.contentView.bounds;
         view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         window.contentView.autoresizesSubviews = YES;
@@ -127,11 +131,11 @@ static BOOL attach(NSView *view, void *root, Point32 origin, Rect32 client) {
 }
 
 // Bazı oyunlar pencereyi göstermeden çizime hazırlanır: pencere açılana kadar ara sıra tekrar dene.
-static void attach_later(NSView *view, void *root, Point32 origin, Rect32 client, int tries) {
+static void attach_later(NSView *view, void *root, Rect32 frame, Rect32 client, int tries) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         // Bizden başka tutan kalmadıysa DXMT görünümü bırakmıştır.
-        if (view.retainCount > 1 && !view.superview && !attach(view, root, origin, client)) {
-            if (tries > 0) attach_later(view, root, origin, client, tries - 1);
+        if (view.retainCount > 1 && !view.superview && !attach(view, root, frame, client)) {
+            if (tries > 0) attach_later(view, root, frame, client, tries - 1);
             else fprintf(stderr, "err:kadeh:kopru pencere bulunamadi, goruntu cikmayacak\n");
         }
     });
@@ -350,15 +354,15 @@ static void *create_metal_view(void *hwnd, id<MTLDevice> device) {
     void *root = root_of(hwnd);
     if (is_foreign(root))
         return [[KadehRemoteView alloc] initWithHwnd:hwnd device:device];
-    Point32 origin = client_origin(hwnd);
-    Rect32 client = client_rect(hwnd);
+    Point32 a = client_origin(hwnd), b = client_origin(root);
+    Rect32 client = client_rect(hwnd), whole = client_rect(root), frame = {a.x - b.x, a.y - b.y, whole.right, whole.bottom};
 
     __block NSView *view = nil;
     on_main(^{
         @autoreleasepool {
             view = [[NSClassFromString(@"WineMetalView") alloc]
                 initWithFrame:NSMakeRect(0, 0, client.right, client.bottom) device:device];
-            if (view && !attach(view, root, origin, client)) attach_later(view, root, origin, client, 600);
+            if (view && !attach(view, root, frame, client)) attach_later(view, root, frame, client, 600);
         }
     });
     return view;
@@ -370,17 +374,18 @@ static struct { double times[1000]; int count, fresh; double last, since; } fram
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
-// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok>". Saniyede bir okunur, oyun açıkken de değişir.
+// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3>". Saniyede bir okunur, oyun açıkken de değişir.
 static const char *settings_file;
-static _Atomic int overlay, fps_limit;
+static _Atomic int overlay, fps_limit, upscale;
 
 static void read_settings(void) {
-    int shown, limit;
+    int shown, limit, mode;
     FILE *file = fopen(settings_file, "r");
     if (!file) return;
-    if (fscanf(file, "%d %d", &shown, &limit) == 2) {
+    if (fscanf(file, "%d %d %d", &shown, &limit, &mode) == 3) {
         overlay = shown;
         fps_limit = limit;
+        upscale = mode;
     }
     fclose(file);
 }
@@ -399,9 +404,155 @@ static void wait_for_turn(void) {
     turn = MAX(turn, now) + 1.0 / limit;
 }
 
+// --- Görüntü büyütme ---
+// Oyun küçük çizer (ekranı küçük sanır, bkz. screen_zoom), MetalFX pencere boyuna büyütür. Oyuna gerçek kare yerine küçük
+// dokulu bir vekil verilir; kare sunulurken aynı komut listesine büyütme eklenir. MetalFX kurulamazsa Mac düz büyütür.
+@interface KadehDrawable : NSProxy <CAMetalDrawable> {
+@public
+    id<CAMetalDrawable> real;
+    id<MTLTexture> small, large;
+    id<MTLFXSpatialScaler> scaler;
+}
+@end
+
+@implementation KadehDrawable
+@dynamic layer, presentedTime, drawableID;  // asıl kareye iletilir
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)name { return [(NSObject *)real methodSignatureForSelector:name]; }
+- (void)forwardInvocation:(NSInvocation *)call { [call invokeWithTarget:real]; }
+- (id<MTLTexture>)texture { return small; }
+- (void)dealloc {
+    [real release];
+    [small release];
+    [large release];
+    [scaler release];
+    [super dealloc];
+}
+@end
+
+static CGSize (*get_size)(CAMetalLayer *, SEL);
+static void (*set_size)(CAMetalLayer *, SEL, CGSize);
+static struct {
+    CAMetalLayer *layer;  // yalnızca kimlik; sahiplenilmez
+    CGSize game, window;  // oyunun istediği boy, büyütülen boy
+    MTLPixelFormat format;
+    id<MTLFXSpatialScaler> scaler;
+    id<MTLTexture> small[3], large;
+    unsigned turn;
+    _Atomic BOOL active;
+} up;
+
+// Oyun kendi istediği boyu görmeli; katmanın gerçek boyunu biz büyütüyoruz.
+static CGSize game_drawable_size(CAMetalLayer *layer, SEL name) {
+    return layer == up.layer && up.game.width > 0 ? up.game : get_size(layer, name);
+}
+static void set_game_drawable_size(CAMetalLayer *layer, SEL name, CGSize size) {
+    if (layer == up.layer) up.game = size;
+    if (layer != up.layer || !up.active) set_size(layer, name, size);
+}
+
+static BOOL prepare_scaler(id<MTLDevice> device, CGSize game, CGSize window, MTLPixelFormat format) {
+    if (CGSizeEqualToSize(up.window, window) && up.format == format && up.small[0].width == game.width &&
+        up.small[0].height == game.height) return up.scaler != nil;
+    for (int i = 0; i < 3; i++) [up.small[i] release], up.small[i] = nil;
+    [up.large release];
+    [up.scaler release];
+    up.large = nil;
+    up.window = window;
+    up.format = format;
+    MTLFXSpatialScalerDescriptor *plan = [[MTLFXSpatialScalerDescriptor new] autorelease];
+    plan.inputWidth = game.width;
+    plan.inputHeight = game.height;
+    plan.outputWidth = window.width;
+    plan.outputHeight = window.height;
+    plan.colorTextureFormat = plan.outputTextureFormat = format;
+    plan.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
+    up.scaler = [plan newSpatialScalerWithDevice:device];
+    MTLTextureDescriptor *texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:game.width height:game.height mipmapped:NO];
+    texture.storageMode = MTLStorageModePrivate;
+    texture.usage = up.scaler.colorTextureUsage | MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsagePixelFormatView;
+    for (int i = 0; i < 3; i++) up.small[i] = [device newTextureWithDescriptor:texture];
+    texture.width = window.width;
+    texture.height = window.height;
+    texture.usage = up.scaler.outputTextureUsage | MTLTextureUsageRenderTarget;
+    up.large = [device newTextureWithDescriptor:texture];
+    fprintf(stderr, "info:  kopru: buyutme %.0fx%.0f -> %.0fx%.0f %s\n", game.width, game.height, window.width, window.height,
+            up.scaler ? "MetalFX" : "kurulamadi");
+    return up.scaler != nil;
+}
+
+// Büyütme gerekiyorsa vekil kare, yoksa nil.
+static id scaled_drawable(CAMetalLayer *layer, SEL name) {
+    if ([layer isKindOfClass:[KadehRemoteLayer class]]) return nil;
+    if (layer != up.layer) {
+        up.active = NO;
+        up.game = get_size(layer, name);
+        up.layer = layer;
+    }
+    CGFloat scale = layer.contentsScale;
+    CGSize game = up.game, window = {round(layer.bounds.size.width * scale), round(layer.bounds.size.height * scale)};
+    BOOL wanted = upscale > 0 && game.width >= 320 && window.width > game.width * 1.05 && window.height > game.height * 1.05 &&
+                  prepare_scaler(layer.device, game, window, layer.pixelFormat);
+    CGSize target = wanted ? window : game;
+    if (wanted && layer.framebufferOnly) layer.framebufferOnly = NO;
+    if (!CGSizeEqualToSize(get_size(layer, name), target)) set_size(layer, name, target);
+    up.active = wanted;
+    if (!wanted) return nil;
+    id<CAMetalDrawable> real = next_drawable(layer, name);
+    if (!real || real.texture.width != up.large.width || real.texture.height != up.large.height) return real;
+    KadehDrawable *proxy = [KadehDrawable alloc];
+    proxy->real = [real retain];
+    proxy->small = [up.small[up.turn++ % 3] retain];
+    proxy->large = [up.large retain];
+    proxy->scaler = [up.scaler retain];
+    return [proxy autorelease];
+}
+
+static id present_with(id<MTLCommandBuffer> commands, id drawable) {
+    if (object_getClass(drawable) != [KadehDrawable class]) return drawable;
+    KadehDrawable *proxy = drawable;
+    proxy->scaler.colorTexture = proxy->small;
+    proxy->scaler.outputTexture = proxy->large;
+    [proxy->scaler encodeToCommandBuffer:commands];
+    id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];
+    [copy copyFromTexture:proxy->large toTexture:proxy->real.texture];
+    [copy endEncoding];
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)proxy; }];  // bitene kadar yaşasın
+    return proxy->real;
+}
+
+static void (*present_plain)(id, SEL, id);
+static void (*present_options)(id, SEL, id, id);
+static void (*present_time)(id, SEL, id, CFTimeInterval);
+static void (*present_after)(id, SEL, id, CFTimeInterval);
+static void my_present_plain(id c, SEL n, id d) { present_plain(c, n, present_with(c, d)); }
+static void my_present_options(id c, SEL n, id d, id o) { present_options(c, n, present_with(c, d), o); }
+static void my_present_time(id c, SEL n, id d, CFTimeInterval t) { present_time(c, n, present_with(c, d), t); }
+static void my_present_after(id c, SEL n, id d, CFTimeInterval t) { present_after(c, n, present_with(c, d), t); }
+
+static void replace(Class class, SEL name, void *with, void *old) {
+    Method method = class_getInstanceMethod(class, name);
+    if (!method) return;
+    *(IMP *)old = method_getImplementation(method);
+    method_setImplementation(method, with);
+}
+
+static void hook_present(id<MTLDevice> device) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        Class class = object_getClass([queue commandBuffer]);
+        replace(class, @selector(presentDrawable:), my_present_plain, &present_plain);
+        replace(class, @selector(presentDrawable:options:), my_present_options, &present_options);
+        replace(class, @selector(presentDrawable:atTime:), my_present_time, &present_time);
+        replace(class, @selector(presentDrawable:afterMinimumDuration:), my_present_after, &present_after);
+        [queue release];
+    });
+}
+
 static id counted_drawable(CAMetalLayer *layer, SEL name) {
     wait_for_turn();
-    id drawable = next_drawable(layer, name);
+    if (upscale > 0) hook_present(layer.device);
+    id drawable = scaled_drawable(layer, name) ?: next_drawable(layer, name);
     double now = CACurrentMediaTime();
     pthread_mutex_lock(&frames_lock);
     if (frames_seen.last) frames_seen.times[frames_seen.count++ % 1000] = now - frames_seen.last;
@@ -419,9 +570,16 @@ __attribute__((constructor)) static void start_in_games(void) {
         if ([name.lowercaseString hasPrefix:@"steam"]) { settings_file = NULL; return; }
     }
     read_settings();
-    Method method = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
-    next_drawable = (void *)method_getImplementation(method);
-    method_setImplementation(method, (IMP)counted_drawable);
+    // Önce asıl adresi yaz, sonra değiştir: araya bir kare girerse boş adres çağrılmasın.
+    Method next = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
+    Method get = class_getInstanceMethod([CAMetalLayer class], @selector(drawableSize));
+    Method set = class_getInstanceMethod([CAMetalLayer class], @selector(setDrawableSize:));
+    next_drawable = (void *)method_getImplementation(next);
+    get_size = (void *)method_getImplementation(get);
+    set_size = (void *)method_getImplementation(set);
+    method_setImplementation(get, (IMP)game_drawable_size);
+    method_setImplementation(set, (IMP)set_game_drawable_size);
+    method_setImplementation(next, (IMP)counted_drawable);
 }
 
 static int longer_first(const void *a, const void *b) {
@@ -550,6 +708,7 @@ static void add_details(NSMutableArray *rows, CAMetalLayer *layer, double fps, c
     if (!sysctlbyname("vm.swapusage", &swap, &length, NULL, 0))
         [rows addObject:@[@"Diske taşan RAM", [NSString stringWithFormat:@"%.1f GB", swap.xsu_used / gb]]];
     [rows addObject:@[@"Çözünürlük", [NSString stringWithFormat:@"%.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height]]];
+    if (up.active) [rows addObject:@[@"Büyütme", [NSString stringWithFormat:@"%.0fx%.0f", up.window.width, up.window.height]]];
     [rows addObject:@[@"FPS sınırı", fps_limit > 0 ? [NSString stringWithFormat:@"%d", fps_limit] : @"yok"]];
 }
 

@@ -10,7 +10,7 @@ struct KadehApp: App {
         Window("Kadeh", id: "main") {
             ContentView(store: delegate.store)
         }
-        .defaultSize(width: 1060, height: 640)
+        .defaultSize(width: 900, height: 600)
     }
 }
 

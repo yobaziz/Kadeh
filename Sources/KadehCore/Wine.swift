@@ -10,7 +10,6 @@ public enum Graphics: String, CaseIterable, Sendable {
     case d3dMetal = "D3DMetal"
 }
 
-/// Uygulamanın kullandığı klasörler.
 /// Oyunun köşesindeki gösterge ne kadar ayrıntılı olsun? Sayılar köprüyle ortaktır (tools/kopru).
 public enum Overlay: Int, CaseIterable, Sendable {
     case off, simple, medium, detailed
@@ -18,6 +17,14 @@ public enum Overlay: Int, CaseIterable, Sendable {
     public var name: String { ["Kapalı", "Sade", "Orta", "Detaylı"][rawValue] }
 }
 
+/// Oyun küçük çizer, MetalFX ekrana büyütür. Sayılar köprüyle ortaktır; oranlar tools/d3dmetal/kadeh.m içinde.
+public enum Upscaling: Int, CaseIterable, Sendable {
+    case off, quality, balanced, performance
+
+    public var name: String { ["Kapalı", "Kalite", "Dengeli", "Performans"][rawValue] }
+}
+
+/// Uygulamanın kullandığı klasörler.
 public struct Paths: Sendable {
     public let wine: URL
     /// DXMT'li ikinci Wine kopyası (scripts/setup-dxmt.sh hazırlar).
@@ -64,9 +71,9 @@ struct Wine: Sendable {
 
     private var gameSettings: URL { paths.bottles.appending(path: ".oyun-ayari") }
 
-    func writeGameSettings(overlay: Overlay, fpsLimit: Int) {
+    func writeGameSettings(overlay: Overlay, fpsLimit: Int, upscaling: Upscaling) {
         try? FileManager.default.createDirectory(at: paths.bottles, withIntermediateDirectories: true)
-        try? Data("\(overlay.rawValue) \(fpsLimit)\n".utf8).write(to: gameSettings, options: .atomic)
+        try? Data("\(overlay.rawValue) \(fpsLimit) \(upscaling.rawValue)\n".utf8).write(to: gameSettings, options: .atomic)
     }
 
     func environment(prefix: URL, verbose: Bool) -> [String: String] {

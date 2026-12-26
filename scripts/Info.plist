@@ -4,6 +4,7 @@
 <key>CFBundleName</key><string>Kadeh</string>
 <key>CFBundleIdentifier</key><string>local.kadeh.app</string>
 <key>CFBundleExecutable</key><string>Kadeh</string>
+<key>CFBundleIconFile</key><string>Kadeh</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>CFBundleVersion</key><string>1</string>
