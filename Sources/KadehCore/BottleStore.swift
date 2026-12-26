@@ -141,7 +141,16 @@ public final class BottleStore {
             guard code == 0 || step == Self.optionalStep else { throw KadehError.setupFailed(step, code) }
         }
         try wine.separateUserFolders(prefix: url)
+        await shareWindowsFiles(of: url)
         try Data().write(to: url.appending(path: Self.marker))
+    }
+
+    /// Bottle başına bir kez (bkz. Wine.shareWindowsFiles). Eski bottle'larda Steam açılırken yapılır.
+    private func shareWindowsFiles(of bottle: URL) async {
+        let done = bottle.appending(path: ".kadeh-paylasim")
+        guard !FileManager.default.fileExists(atPath: done.path) else { return }
+        await Task.detached { [wine] in wine.shareWindowsFiles(prefix: bottle) }.value
+        try? Data().write(to: done)
     }
 
     /// Bottle'ın çevirmenini değiştirir. Farklı Wine kopyaları aynı anda karışmasın diye bottle boş olmalı.
@@ -283,6 +292,7 @@ public final class BottleStore {
     public func launchSteam(in bottle: Bottle, verbose: Bool = false) async throws -> Run {
         // Siyah pencere düzeltmesi köprüde; çevirmen kapalıyken çalışmaz.
         if graphics(of: bottle) == .off { try setGraphics(.dxmt, for: bottle) }
+        if !busy.contains(bottle.name) { await shareWindowsFiles(of: bottle.url) }
         try await applySteamFix(to: bottle, log: nil)
         let graphics = graphics(of: bottle), folder = bottle.steam.deletingLastPathComponent()
         let care = SteamCare(bottle: bottle.url)

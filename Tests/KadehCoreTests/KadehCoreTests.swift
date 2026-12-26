@@ -51,6 +51,12 @@ func wineEndToEnd() async throws {
     try await store.create("Türkçe İsim 1")
     let bottle = try #require(store.bottles.first)
     #expect(bottle.isReady)
+    // Wine'ın dosyaları bottle'da ikinci kez yer kaplamamalı, içerikleri de değişmemeli.
+    for (dll, folder) in [("system32", "x86_64-windows"), ("syswow64", "i386-windows")] {
+        let copy = bottle.url.appending(path: "drive_c/windows/\(dll)/shell32.dll")
+        #expect(try copy.resourceValues(forKeys: [.mayShareFileContentKey]).mayShareFileContent == true)
+        #expect(FileManager.default.contentsEqual(atPath: copy.path, andPath: testPaths(root).wine.appending(path: "lib/wine/\(folder)/shell32.dll").path))
+    }
     // Oyunlar Mac'teki Belgeler, Müzik gibi klasörlere bağlanmamalı: her biri ayrı izin sorusu demek.
     let user = bottle.url.appending(path: "drive_c/users/\(NSUserName())")
     func links() throws -> [String] {

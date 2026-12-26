@@ -43,6 +43,13 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Dil: `say("Türkçe", "English")`, iki dil yan yana. Ayar `dil` (boş: Mac'in dili). Köprü dili `.oyun-ayari`nın 5. sayısından okur. Log satırları hep Türkçe.
 - Görünüm: ayar `gorunum` (boş: Mac ile aynı), `NSApp.appearance` ile bütün pencerelere uygulanır.
 
+### Disk
+- `du` yanıltır: APFS kopyalarını her seferinde yeniden sayar. Gerçek boy: `ATTR_CMNEXT_PRIVATESIZE` ya da silmeden önce/sonra `df`.
+- Üç Wine klasörü birlikte gerçekte ~870 MB (görünen ~2,4 GB). İndirilen arşivler kurulum bitince silinir.
+- Wine her bottle'a kendi dosyalarının gerçek kopyasını yazar (~300 MB). `shareWindowsFiles` içeriği aynı olanları APFS kopyasına çevirir: deneme bottle'ı 353 -> 10 MB, 1,3 sn, bir kez (`.kadeh-paylasim`). Bottle kurulurken ve eski bottle'da Steam açılırken.
+- Steam yedeği başta yer kaplamaz; Steam güncellenince eski sürüm ~1,6 GB gerçek yer tutar. Bilerek: geri dönüş için.
+- Steam'in kendi önbelleği (`appcache`, `AppData/Local/Steam`) ona ait, dokunma.
+
 ### DXMT
 - Bottle'da `.kadeh-dxmt` dosyası varsa `wine-dxmt`, yoksa `wine` ile çalışır. İki kopya karışmasın diye ayar yalnızca bottle boşken değişir.
 - DXMT, pencereyi `winemac.so` içindeki gizli `macdrv_functions` tablosundan ister. Wine'ı baştan derlemek yerine

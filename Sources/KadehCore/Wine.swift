@@ -140,6 +140,32 @@ struct Wine: Sendable {
         }
     }
 
+    /// Wine kurulurken kendi Windows dosyalarını bottle'a gerçek kopya olarak yazar (~300 MB). İçeriği birebir aynı
+    /// olanları APFS kopyasıyla değiştirir: dosya yerinde kalır, diskte ikinci kez yer kaplamaz. Bottle boşken çağrılmalı.
+    /// Biri sonradan değişirse macOS yalnızca o dosyayı ayırır; öbürü etkilenmez.
+    func shareWindowsFiles(prefix: URL) {
+        let files = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        func regularFiles(_ folder: URL) -> [(URL, Int)] {
+            (files.enumerator(at: folder, includingPropertiesForKeys: Array(keys))?.allObjects as? [URL] ?? []).compactMap {
+                guard let info = try? $0.resourceValues(forKeys: keys), info.isRegularFile == true, let size = info.fileSize, size > 0 else { return nil }
+                return ($0, size)
+            }
+        }
+        var originals: [String: [URL]] = [:]
+        for (file, size) in regularFiles(paths.wine) { originals["\(file.lastPathComponent.lowercased()) \(size)", default: []].append(file) }
+        for (file, size) in regularFiles(prefix.appending(path: "drive_c/windows")) {
+            guard let same = originals["\(file.lastPathComponent.lowercased()) \(size)"]?.first(where: { files.contentsEqual(atPath: $0.path, andPath: file.path) }),
+                  let mode = try? files.attributesOfItem(atPath: file.path)[.posixPermissions] else { continue }
+            let new = file.appendingPathExtension("kadeh-yeni")
+            try? files.removeItem(at: new)
+            // clonefile APFS dışında hata verir; o zaman eski dosya olduğu gibi kalır.
+            guard clonefile(same.path, new.path, 0) == 0 else { continue }
+            try? files.setAttributes([.posixPermissions: mode], ofItemAtPath: new.path)
+            if rename(new.path, file.path) != 0 { try? files.removeItem(at: new) }
+        }
+    }
+
     /// Steam arayüzü pencereyi başka bir sürece çizdirir; D3DMetal bunu bilmez, DXMT + köprü bilir.
     /// Bu yüzden D3DMetal seçiliyken arayüzün klasörüne DXMT konur. DXMT'de gerek yok, eskimesin diye kaldırılır.
     func prepareSteamInterface(_ graphics: Graphics, steam: URL) throws {
