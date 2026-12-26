@@ -88,4 +88,8 @@ Teknik kararlar ve ölçümler: [CLAUDE.md](CLAUDE.md)
 
 [Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple Game Porting Toolkit, macOS derlemeleri için [Gcenx](https://github.com/Gcenx), Steam penceresi araştırması için [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine).
 
+## Lisans
+
+Kadeh'in kendi kodu [MIT lisansı](LICENSE) ile paylaşılır. Wine, DXMT ve D3DMetal ayrıca iner, kendi lisansları geçerlidir.
+
 Apple, Valve veya CodeWeavers ile ilgisi yoktur.

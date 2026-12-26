@@ -88,4 +88,8 @@ Technical decisions and measurements, in Turkish: [CLAUDE.md](CLAUDE.md)
 
 [Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple's Game Porting Toolkit, the macOS builds by [Gcenx](https://github.com/Gcenx), and [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine) for the Steam window research.
 
+## License
+
+Kadeh's own code is under the [MIT License](LICENSE). Wine, DXMT and D3DMetal are downloaded separately and keep their own licenses.
+
 Not affiliated with Apple, Valve or CodeWeavers.
