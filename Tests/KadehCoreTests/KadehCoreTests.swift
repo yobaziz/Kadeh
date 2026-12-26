@@ -129,14 +129,16 @@ func dxmtSwitch() async throws {
         #expect(run.text.contains("pencere icerigi {{0, 0}, {632, 446}}, cizim alani {{0, 0}, {632, 446}}, gorunur 1"),
                 "\(run.text)")
     }
-    // FPS göstergesi yalnızca istenince ve yalnızca oyunun kendi penceresinde
-    for (on, mode) in [(true, []), (false, []), (true, ["dogrudan"])] {
+    // FPS göstergesi yalnızca istenince ve Steam'in kendi programlarında değil. "metal-HUD" satırını gösterge gerçekten çalışınca yazar.
+    let steamLike = root.appending(path: "steamwebhelper.exe")
+    try FileManager.default.copyItem(at: triangle(64), to: steamLike)
+    for (on, program) in [(true, triangle(64)), (false, triangle(64)), (true, steamLike)] {
         store.showsFPS = on
-        let run = try store.launch([triangle(64).path, "60"] + mode, title: "fps", in: bottle)
+        let run = try store.launch([program.path, "300"], title: "fps", in: bottle)
         #expect(try await waitUntil { !run.isRunning })
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) { run.text.contains("TAMAM") })
-        #expect(run.text.contains("FPS gostergesi") == (on && mode.isEmpty))
+        #expect(run.text.contains("metal-HUD") == (on && program != steamLike))
     }
     store.showsFPS = false
 
@@ -188,11 +190,11 @@ func d3dMetal() async throws {
 
     store.showsFPS = true
     for (bits, card) in [(64, "AMD Compatibility Mode"), (32, "Apple"), (64, "AMD Compatibility Mode")] {
-        let run = try store.launch([triangle(bits).path, "60"], title: "üçgen", in: bottle)
+        let run = try store.launch([triangle(bits).path, "300"], title: "üçgen", in: bottle)
         #expect(try await waitUntil { !run.isRunning })
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) {
-            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("FPS gostergesi acik")
+            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("metal-HUD")
                 && run.text.contains("cizim alani {{0, 0}, {632, 446}}, gorunur 1")
         }, "\(run.text)")
     }

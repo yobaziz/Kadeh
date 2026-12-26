@@ -47,7 +47,7 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - 1080p 47 fps, 720p 72 fps. Oyun içinde gölge+SSAO+AA kapalı/açık: 71/21 fps (tek ölçüm). Kazanç oyunun kendi çözünürlük ve efekt ayarında.
 - Aynı ölçümde fare tek başına menüde fps düşürmedi (47 sabit); oyuna girince düşüyor.
 - MetalFX (`DXMT_METALFX_SPATIAL_SWAPCHAIN`) eklenmedi: Unity çerçevesiz tam ekranda zaten hep 1080p yüzeye çizip kendi büyütüyor, faydası görülmedi.
-- "FPS" anahtarı `KADEH_FPS=1` verir; köprü göstergeyi yalnızca oyunun kendi penceresine koyar. Sayıyla ölçmek için `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`, satırlar programın stderr'ine düşer.
+- "FPS" anahtarı `KADEH_FPS=1` verir; köprü yüklenirken Apple'ın göstergesini (`MTL_HUD_ENABLED`) açar, adı "steam" ile başlayan programları atlar. Katmanın `developerHUDProperties` ayarı tek başına **hiçbir şey göstermez** (denendi). Gösterge hangi çevirmenin çalıştığını da yazar; kare süreleri `metal-HUD` satırı olarak loga düşer. Sayıyla ölçmek için `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`, satırlar programın stderr'ine düşer.
 
 - Kullanıcının oyun içi sonuçları: Aviassembly 1080p ~20 fps, Pukey Goddess 1080p en düşük ayar ~60 fps. Yukarıdaki sabit sayılar menüdendir; Aviassembly'nin oyun içi yavaşlığının sebebi **bulunmadı** (çeviri katmanı mı, oyunun kendisi mi belli değil).
 - Karar: çözünürlük düşürmek yerine 1080p + düşük ayar tercih ediliyor.

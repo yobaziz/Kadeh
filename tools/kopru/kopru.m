@@ -334,16 +334,23 @@ static void *create_metal_view(void *hwnd, id<MTLDevice> device) {
     return view;
 }
 
+// Apple'ın kendi FPS göstergesi. Metal ilk kullanılmadan önce ortamdan açılmalı; katmanın developerHUDProperties
+// ayarı tek başına hiçbir şey göstermez. Steam'in menülerinde çıkmasın diye onun süreçleri atlanır.
+__attribute__((constructor)) static void enable_fps_display(void) {
+    if (!getenv("KADEH_FPS")) return;
+    for (NSString *arg in NSProcessInfo.processInfo.arguments) {
+        NSString *name = [arg componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\/"]].lastObject;
+        if ([name.lowercaseString hasPrefix:@"steam"]) return;
+    }
+    setenv("MTL_HUD_ENABLED", "1", 1);
+    setenv("MTL_HUD_LOG_ENABLED", "1", 1);  // kare süreleri loga da yazılır
+}
+
 static void *get_metal_layer(NSView *view) {
     if ([view isKindOfClass:[KadehRemoteView class]]) return ((KadehRemoteView *)view)->layer;
     __block CALayer *layer = nil;
     on_main(^{
         layer = view.layer;
-        // Apple'ın kendi göstergesi. MTL_HUD_ENABLED yerine katmana özel açılır ki Steam menülerinde çıkmasın.
-        if (getenv("KADEH_FPS") && [layer isKindOfClass:[CAMetalLayer class]]) {
-            ((CAMetalLayer *)layer).developerHUDProperties = @{@"mode": @"default"};
-            fprintf(stderr, "info:  kopru: FPS gostergesi acik\n");
-        }
     });
     return layer;
 }
