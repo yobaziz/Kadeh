@@ -137,10 +137,12 @@ private struct BottleView: View {
                 }
                 .disabled(stopping || !store.busy.contains(bottle.name))
                 Spacer()
+                Text("Çevirmen")
                 Picker("Çevirmen", selection: .init(get: { bottle.graphics }, set: setGraphics)) {
                     ForEach(Graphics.allCases, id: \.self) { Text($0.rawValue) }
                 }
-                .fixedSize()
+                .labelsHidden()
+                .frame(width: 110)
                 .disabled(store.busy.contains(bottle.name))
                 .help("Oyunların DirectX çizimlerini Mac'in ekran kartına çevirir. DXMT açık kaynak, D3DMetal Apple'ın. Biri bir oyunda sorun çıkarırsa ötekini dene. Değiştirmek için önce programları kapat.")
                 Toggle("FPS", isOn: $showsFPS)
