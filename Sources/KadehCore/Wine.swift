@@ -3,11 +3,14 @@ import Foundation
 /// Uygulamanın kullandığı klasörler.
 public struct Paths: Sendable {
     public let wine: URL
+    /// DXMT'li ikinci Wine kopyası (scripts/setup-dxmt.sh hazırlar).
+    public let dxmtWine: URL
     public let bottles: URL
     public let logs: URL
 
-    public init(wine: URL, bottles: URL, logs: URL) {
+    public init(wine: URL, dxmtWine: URL, bottles: URL, logs: URL) {
         self.wine = wine
+        self.dxmtWine = dxmtWine
         self.bottles = bottles
         self.logs = logs
     }
@@ -17,6 +20,7 @@ public struct Paths: Sendable {
         let root = library.appending(path: "Application Support/Kadeh")
         return Paths(
             wine: root.appending(path: "Runtime/wine"),
+            dxmtWine: root.appending(path: "Runtime/wine-dxmt"),
             bottles: root.appending(path: "Bottles"),
             logs: library.appending(path: "Logs/Kadeh")
         )
@@ -28,6 +32,7 @@ struct Wine: Sendable {
     let paths: Paths
 
     var loader: URL { paths.wine.appending(path: "bin/wine") }
+    var dxmtLoader: URL { paths.dxmtWine.appending(path: "bin/wine") }
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
     func environment(prefix: URL, verbose: Bool) -> [String: String] {
@@ -45,6 +50,18 @@ struct Wine: Sendable {
         // Mac'e kendiliğinden kısayol eklemesin.
         env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
         return env
+    }
+
+    /// DXMT'nin yardımcı dosyası bottle'ın içinde de bulunmalı. DXMT kapalıyken zararsızdır.
+    func prepareDXMT(prefix: URL) throws {
+        let files = FileManager.default
+        for (arch, folder) in [("x86_64", "system32"), ("i386", "syswow64")] {
+            let source = paths.dxmtWine.appending(path: "lib/wine/\(arch)-windows/winemetal.dll")
+            let target = prefix.appending(path: "drive_c/windows/\(folder)/winemetal.dll")
+            guard !files.contentsEqual(atPath: source.path, andPath: target.path) else { continue }
+            try? files.removeItem(at: target)
+            try files.copyItem(at: source, to: target)
+        }
     }
 
     /// Süreci başlatır. Çıktı doğrudan log dosyasına gider; uygulama kapansa da Wine etkilenmez.

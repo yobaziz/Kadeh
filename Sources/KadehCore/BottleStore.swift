@@ -5,16 +5,20 @@ public struct Bottle: Identifiable, Hashable, Sendable {
     public let url: URL
     /// Kurulumu baştan sona bitti mi?
     public let isReady: Bool
+    /// DirectX 10/11 çizimleri DXMT ile Metal'e çevrilsin mi?
+    public let usesDXMT: Bool
     public var name: String { url.lastPathComponent }
     public var id: String { name }
 }
 
 public enum KadehError: LocalizedError, Equatable {
-    case wineMissing, badName, nameTaken, setupFailed(String, Int32)
+    case wineMissing, dxmtMissing, badName, nameTaken, busy, setupFailed(String, Int32)
 
     public var errorDescription: String? {
         switch self {
         case .wineMissing: "Wine bulunamadı. Önce scripts/setup-wine.sh çalıştırılmalı."
+        case .dxmtMissing: "DXMT bulunamadı. Önce scripts/setup-dxmt.sh çalıştırılmalı."
+        case .busy: "Önce bu bottle'daki programları kapat."
         case .badName: "Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez."
         case .nameTaken: "Bu isimde bir bottle zaten var."
         case .setupFailed(let step, let code): "Bottle kurulamadı: \(step) adımı \(code) koduyla bitti."
@@ -35,6 +39,8 @@ public final class BottleStore {
     private let paths: Paths
     private let wine: Wine
     private static let marker = ".kadeh-hazir"
+    private static let dxmtMarker = ".kadeh-dxmt"
+    private static let optionalStep = "kısayol"
 
     public init(paths: Paths = .standard) {
         self.paths = paths
@@ -46,12 +52,17 @@ public final class BottleStore {
 
     public var wineInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.loader.path) }
 
+    public var dxmtInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.dxmtLoader.path) }
+
     public func refresh() {
         let found = (try? FileManager.default.contentsOfDirectory(
             at: paths.bottles, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
         bottles = found
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .map { Bottle(url: $0, isReady: FileManager.default.fileExists(atPath: $0.appending(path: Self.marker).path)) }
+            .map { url in
+                let has = { (file: String) in FileManager.default.fileExists(atPath: url.appending(path: file).path) }
+                return Bottle(url: url, isReady: has(Self.marker), usesDXMT: has(Self.dxmtMarker))
+            }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -78,16 +89,31 @@ public final class BottleStore {
             ("ayar", wine.loader, ["reg", "add", #"HKCU\Software\Wine\WineDbg"#, "/v", "ShowCrashDialog",
                                     "/t", "REG_DWORD", "/d", "0", "/f"]),
             // Kapalı tuttuğumuz kısayol aracını Wine her açılışta çağırıp loga hata yazmasın.
-            ("kısayol", wine.loader, ["reg", "add", #"HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices"#,
-                                      "/v", "winemenubuilder", "/d", "", "/f"]),
+            (Self.optionalStep, wine.loader,
+             ["reg", "delete", #"HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices"#,
+              "/v", "winemenubuilder", "/f"]),
             // Kayıt defteri diske yazılana kadar bekle.
             ("bekleme", wine.server, ["-w"]),
         ]
         for (step, executable, arguments) in steps {
             let code = try await wine.run(executable, arguments, prefix: url, log: log)
-            guard code == 0 else { throw KadehError.setupFailed(step, code) }
+            // Yarım kalan kurulum tamamlanırken kayıt zaten silinmiş olabilir.
+            guard code == 0 || step == Self.optionalStep else { throw KadehError.setupFailed(step, code) }
         }
         try Data().write(to: url.appending(path: Self.marker))
+    }
+
+    /// DXMT'yi bu bottle için açar veya kapatır. İki Wine kopyası aynı anda karışmasın diye bottle boş olmalı.
+    public func setDXMT(_ on: Bool, for bottle: Bottle) throws {
+        guard !busy.contains(bottle.name) else { throw KadehError.busy }
+        let marker = bottle.url.appending(path: Self.dxmtMarker)
+        if on {
+            guard dxmtInstalled else { throw KadehError.dxmtMissing }
+            try Data().write(to: marker)
+        } else if FileManager.default.fileExists(atPath: marker.path) {
+            try FileManager.default.removeItem(at: marker)
+        }
+        refresh()
     }
 
     @discardableResult
@@ -101,6 +127,12 @@ public final class BottleStore {
     public func launch(_ command: [String], title: String, in bottle: Bottle,
                        directory: URL? = nil, verbose: Bool = false) throws -> Run {
         guard wineInstalled else { throw KadehError.wineMissing }
+        // Ayarın son hâli önemli; arayüzdeki kopya eski kalmış olabilir.
+        let dxmt = bottles.first { $0.name == bottle.name }?.usesDXMT ?? bottle.usesDXMT
+        if dxmt {
+            guard dxmtInstalled else { throw KadehError.dxmtMissing }
+            try wine.prepareDXMT(prefix: bottle.url)
+        }
         let log = try newLog(named: "\(bottle.name)-\(title)")
         let run = Run(title: title, bottle: bottle.name, logFile: log)
         run.tail = try LogTail(url: log) { [weak run] text in
@@ -112,7 +144,7 @@ public final class BottleStore {
         trimRuns(of: bottle.name)
         do {
             run.process = try wine.start(
-                wine.loader, command, prefix: bottle.url, log: log, directory: directory, verbose: verbose
+                dxmt ? wine.dxmtLoader : wine.loader, command, prefix: bottle.url, log: log, directory: directory, verbose: verbose
             ) { [weak self] code, reason in
                 Task { @MainActor in await self?.finished(run, in: bottle, code: code, reason: reason) }
             }

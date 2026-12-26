@@ -1,0 +1,41 @@
+#!/bin/bash
+# DXMT'li ikinci bir Wine kopyası hazırlar. Asıl Wine'a dokunmaz; APFS kopyası az yer kaplar.
+# Kullanım: setup-dxmt.sh [önceden indirilmiş dxmt-v0.81.tar.gz]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+URL=https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz
+SHA=476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3
+RUNTIME="$HOME/Library/Application Support/Kadeh/Runtime"
+TARGET="$RUNTIME/wine-dxmt"
+TMP="$(mktemp -d)"
+NEW="$RUNTIME/.wine-dxmt-yeni"
+trap 'rm -rf "$TMP" "$NEW"' EXIT
+
+ARCHIVE="${1:-$TMP/dxmt.tar.gz}"
+[ $# -gt 0 ] || curl -fL -o "$ARCHIVE" "$URL"
+echo "$SHA  $ARCHIVE" | shasum -a 256 -c -
+mkdir "$TMP/dxmt"
+tar -xzf "$ARCHIVE" -C "$TMP/dxmt" --strip-components 1
+
+rm -rf "$NEW"
+cp -Rcp "$RUNTIME/wine" "$NEW"
+LIB="$NEW/lib/wine"
+for arch in x86_64 i386; do
+    for dll in d3d11 dxgi d3d10core winemetal; do
+        cp "$TMP/dxmt/$arch-windows/$dll.dll" "$LIB/$arch-windows/$dll.dll"
+    done
+done
+
+# Asıl DXMT kütüphanesinin adı değişir, köprü onun yerine geçer ve onu yükler.
+REAL="$LIB/x86_64-unix/winemetal-dxmt.so"
+cp "$TMP/dxmt/x86_64-unix/winemetal.so" "$REAL"
+install_name_tool -id @loader_path/winemetal-dxmt.so "$REAL" 2>/dev/null
+codesign --force --sign - "$REAL" 2>/dev/null
+clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -Wall -fvisibility=hidden -dynamiclib \
+    -install_name @rpath/winemetal.so -framework Cocoa -framework QuartzCore \
+    -Wl,-reexport_library,"$REAL" -o "$LIB/x86_64-unix/winemetal.so" tools/kopru/kopru.m
+
+rm -rf "$TARGET"
+mv "$NEW" "$TARGET"
+"$TARGET/bin/wine" --version
+echo "DXMT hazır: $TARGET"

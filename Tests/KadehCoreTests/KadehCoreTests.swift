@@ -18,13 +18,21 @@ private func temporaryFolder() throws -> URL {
     return url
 }
 
+private func testPaths(_ root: URL) -> Paths {
+    Paths(wine: Paths.standard.wine, dxmtWine: Paths.standard.dxmtWine,
+          bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs"))
+}
+
+private func triangle(_ bits: Int) -> URL {
+    URL(filePath: #filePath).appending(path: "../../../tools/ucgen/ucgen\(bits).exe").standardized
+}
+
 /// Gerçek Wine ile, geçici bir klasörde uçtan uca test.
 @MainActor @Test(.timeLimit(.minutes(4)))
 func wineEndToEnd() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let store = BottleStore(paths: Paths(
-        wine: Paths.standard.wine, bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs")))
+    let store = BottleStore(paths: testPaths(root))
 
     // Oluşturma ve isim kuralları
     try await store.create("Türkçe İsim 1")
@@ -69,7 +77,7 @@ func wineEndToEnd() async throws {
     let notepad = try store.launch(["notepad"], title: "notepad", in: bottle)
     try await Task.sleep(for: .seconds(4))
     #expect(notepad.isRunning)
-    #expect(!notepad.text.contains("winemenubuilder"), "boş yere hata logu: \(notepad.text)")
+    #expect(!notepad.text.contains("err:"), "boş yere hata logu: \(notepad.text)")
     #expect(store.busy.contains(bottle.name))
     await store.stop(bottle)
     #expect(try await waitUntil(10) { !notepad.isRunning })
@@ -82,6 +90,39 @@ func wineEndToEnd() async throws {
     #expect(try await waitUntil(15) { !early.isRunning })
     #expect(early.state == .stopped)
     #expect(try await waitUntil(15) { store.busy.isEmpty })
+}
+
+/// DXMT'nin bottle bazında açılıp kapanması. Ayrı bottle kullandığı için diğer testle aynı anda çalışır.
+@MainActor @Test(.timeLimit(.minutes(4)))
+func dxmtSwitch() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = BottleStore(paths: testPaths(root))
+    try await store.create("dxmt")
+    let bottle = try #require(store.bottles.first)
+
+    // DXMT: kapalıyken DX11 üçgeni açılamaz, açıkken Apple ekran kartıyla çizilir
+    let withoutDXMT = try store.launch([triangle(64).path, "60"], title: "üçgen", in: bottle)
+    #expect(try await waitUntil { !withoutDXMT.isRunning })
+    #expect(withoutDXMT.state == .exited(1))
+    #expect(throws: KadehError.busy) { try store.setDXMT(true, for: bottle) }
+    await store.stop(bottle)
+    #expect(try await waitUntil(15) { store.busy.isEmpty })
+    try store.setDXMT(true, for: bottle)
+    #expect(store.bottles.first?.usesDXMT == true)
+    for bits in [64, 32] {
+        let run = try store.launch([triangle(bits).path, "60"], title: "üçgen", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) { run.text.contains("Apple") && run.text.contains("TAMAM") }, "\(run.text)")
+        // Renk testi program belleğini okur; çizim alanının pencereyi gerçekten kapladığını köprü söyler.
+        #expect(run.text.contains("pencere icerigi {{0, 0}, {632, 446}}, cizim alani {{0, 0}, {632, 446}}, gorunur 1"),
+                "\(run.text)")
+    }
+    await store.stop(bottle)
+    #expect(try await waitUntil(15) { store.busy.isEmpty })
+    try store.setDXMT(false, for: bottle)
+    #expect(store.bottles.first?.usesDXMT == false)
 }
 
 private final class Collected: @unchecked Sendable {
@@ -127,4 +168,9 @@ func ornekler() throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try TinyExe.write(TinyExe.crash, to: folder.appending(path: "coken.exe"))
     try TinyExe.write(TinyExe.exit7, to: folder.appending(path: "hata7.exe"))
+    for bits in [64, 32] {
+        let target = folder.appending(path: "ucgen\(bits).exe")
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.copyItem(at: triangle(bits), to: target)
+    }
 }

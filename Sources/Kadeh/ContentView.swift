@@ -45,7 +45,7 @@ struct ContentView: View {
                                        description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
             }
         }
-        .frame(minWidth: 640, minHeight: 400)
+        .frame(minWidth: 760, minHeight: 400)
         .alert("Yeni bottle", isPresented: $askingName) {
             TextField("İsim", text: $newName)
             Button("Oluştur") { create(newName) }
@@ -111,6 +111,9 @@ private struct BottleView: View {
                 }
                 .disabled(stopping || !store.busy.contains(bottle.name))
                 Spacer()
+                Toggle("DXMT", isOn: .init(get: { bottle.usesDXMT }, set: setDXMT))
+                    .disabled(store.busy.contains(bottle.name))
+                    .help("DirectX 10 ve 11 oyunlarını Mac'in ekran kartına (Metal) çevirir. Değiştirmek için önce programları kapat.")
                 Toggle("Ayrıntılı log", isOn: $verbose)
                     .help("Sorun ararken aç. Programları yavaşlatabilir; sonraki çalıştırmada geçerli olur.")
             }
@@ -141,6 +144,10 @@ private struct BottleView: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "exe")].compactMap { $0 }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         start { try store.launch(url, in: bottle, verbose: verbose) }
+    }
+
+    private func setDXMT(_ on: Bool) {
+        do { try store.setDXMT(on, for: bottle) } catch { self.error = error.localizedDescription }
     }
 
     private func start(_ launch: () throws -> Run) {
