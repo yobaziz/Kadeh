@@ -59,7 +59,7 @@ Fansız Mac ısınınca yavaşlar. Uzun oyunlarda 45 veya 30 fps sınırı işe 
 
 Apple Silicon bir Mac, macOS 15 veya üstü, Rosetta ve yaklaşık 3 GB boş yer gerekir. Rosetta yoksa Kadeh nasıl kurulacağını söyler. Kare üretme macOS 26 ister.
 
-1. [Releases](../../releases) sayfasından `Kadeh-0.1-alpha.zip` dosyasını indirip aç.
+1. [Releases](../../releases) sayfasından `Kadeh-0.1.1-alpha.zip` dosyasını indirip aç.
 2. Kadeh'i Uygulamalar'a taşıyıp aç. Uygulama Apple onayından geçmediği için macOS ilk seferde engeller.
 3. **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'a bas.
 4. Kadeh'te **Kurulumu Başlat**'a bas. Wine, DXMT ve D3DMetal iner, toplam yaklaşık 470 MB.

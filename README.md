@@ -59,7 +59,7 @@ A fanless Mac slows down when it gets hot. A 45 or 30 fps limit helps in long se
 
 You need an Apple Silicon Mac with macOS 15 or later, Rosetta and about 3 GB of free space. If Rosetta is missing, Kadeh tells you how to install it. Frame generation needs macOS 26.
 
-1. Download `Kadeh-0.1-alpha.zip` from [Releases](../../releases) and unzip it.
+1. Download `Kadeh-0.1.1-alpha.zip` from [Releases](../../releases) and unzip it.
 2. Move Kadeh to Applications and open it. macOS will block it, because the app is not notarized by Apple.
 3. Open **System Settings → Privacy & Security** and click **Open Anyway**.
 4. In Kadeh, press **Start Setup**. It downloads Wine, DXMT and D3DMetal, about 470 MB in total.
