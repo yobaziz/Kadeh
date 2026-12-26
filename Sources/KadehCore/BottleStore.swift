@@ -12,11 +12,14 @@ public struct Bottle: Identifiable, Hashable, Sendable {
 
     public var steam: URL { url.appending(path: "drive_c/Program Files (x86)/Steam/steam.exe") }
     public var hasSteam: Bool { FileManager.default.fileExists(atPath: steam.path) }
+    /// Dönülebilecek yedek var mı?
+    public var hasSteamBackup: Bool { SteamCare(bottle: url).rollbackVersion != nil }
+    public var steamUpdatesLocked: Bool { SteamCare(bottle: url).isLocked }
 }
 
 public enum KadehError: LocalizedError, Equatable {
     case wineMissing, dxmtMissing, badName, nameTaken, busy, setupFailed(String, Int32)
-    case steamDownload, steamSetup(Int32)
+    case steamDownload, steamSetup(Int32), noSteamBackup
 
     public var errorDescription: String? {
         switch self {
@@ -24,6 +27,7 @@ public enum KadehError: LocalizedError, Equatable {
         case .dxmtMissing: "DXMT bulunamadı. Önce scripts/setup-dxmt.sh çalıştırılmalı."
         case .steamDownload: "Steam kurulum dosyası Valve'dan indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
         case .steamSetup(let code): "Steam kurulamadı (kod \(code)). Ayrıntı log dosyasında."
+        case .noSteamBackup: "Henüz yedek yok. Steam bir kez sorunsuz açılıp kapandıktan sonra oluşur."
         case .busy: "Önce bu bottle'daki programları kapat."
         case .badName: "Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez."
         case .nameTaken: "Bu isimde bir bottle zaten var."
@@ -43,6 +47,8 @@ public final class BottleStore {
 
     /// Steam kurulumu süren bottle.
     public private(set) var installingSteam: String?
+    /// Steam arayüzü art arda çöktüyse o bottle. Kullanıcıya onarma önerilir.
+    public var steamTrouble: String?
 
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
@@ -202,8 +208,32 @@ public final class BottleStore {
         // Siyah pencere düzeltmesi köprüde; DXMT kapalıyken çalışmaz.
         if bottles.first(where: { $0.name == bottle.name })?.usesDXMT != true { try setDXMT(true, for: bottle) }
         try await applySteamFix(to: bottle, log: nil)
-        return try launch([bottle.steam.path], title: Self.steamTitle, in: bottle,
-                          directory: bottle.steam.deletingLastPathComponent(), verbose: verbose)
+        let care = SteamCare(bottle: bottle.url)
+        if !busy.contains(bottle.name) {
+            // Yedek alınamazsa Steam yine de açılsın.
+            await Task.detached { try? care.backUpIfHealthy() }.value
+        }
+        let logSize = care.logSize
+        let run = try launch([bottle.steam.path], title: Self.steamTitle, in: bottle,
+                             directory: bottle.steam.deletingLastPathComponent(), verbose: verbose)
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            if care.crashes(since: logSize) >= 3 { steamTrouble = bottle.name }
+        }
+        return run
+    }
+
+    /// Arayüz dosyalarını yeniler, güncellemeleri tekrar açar. Oyunlar ve giriş kalır.
+    public func repairSteam(in bottle: Bottle) async throws { try await care(for: bottle) { try $0.repair() } }
+
+    /// Son çalışan sürüme döner ve Steam güncellemelerini durdurur. Oyunlar ve giriş kalır.
+    public func rollBackSteam(in bottle: Bottle) async throws { try await care(for: bottle) { try $0.rollBack() } }
+
+    private func care(for bottle: Bottle, _ work: @escaping @Sendable (SteamCare) throws -> Void) async throws {
+        guard !busy.contains(bottle.name) else { throw KadehError.busy }
+        let care = SteamCare(bottle: bottle.url)
+        try await Task.detached { try work(care) }.value
+        refresh()
     }
 
     /// Steam arayüzü (steamwebhelper) Wine'da eksik olan DirectComposition'ı deneyip çöküyor.

@@ -47,11 +47,17 @@ struct ContentView: View {
                                        description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
             }
         }
-        .frame(minWidth: 860, minHeight: 400)
+        .frame(minWidth: 980, minHeight: 400)
         .alert("Yeni bottle", isPresented: $askingName) {
             TextField("İsim", text: $newName)
             Button("Oluştur") { create(newName) }
             Button("Vazgeç", role: .cancel) {}
+        }
+        .alert("Steam arayüzü çöküyor", isPresented: .init(get: { store.steamTrouble != nil },
+                                                        set: { if !$0 { store.steamTrouble = nil } })) {
+            Button("Tamam") {}
+        } message: {
+            Text("Steam bir güncellemeyle bozulmuş olabilir. “Hepsini Durdur”a bas, sonra “Steam Bakımı” menüsünden önce “Onar”ı, olmazsa “Çalışan Sürüme Dön”ü dene. Oyunların silinmez.")
         }
         .alert("Bir sorun oldu", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("Tamam") {}
@@ -110,6 +116,20 @@ private struct BottleView: View {
                 }
                 Button(bottle.hasSteam ? "Steam'i Aç" : "Steam Kur", action: steam)
                     .disabled(openingSteam || store.installingSteam != nil)
+                if bottle.hasSteam {
+                    Menu("Steam Bakımı") {
+                        Button("Onar ve Aç") { steamCare(store.repairSteam) }
+                        Button("Çalışan Sürüme Dön ve Aç") { steamCare(store.rollBackSteam) }
+                            .disabled(!bottle.hasSteamBackup)
+                        Divider()
+                        Text(bottle.steamUpdatesLocked
+                             ? "Steam güncellemeleri durduruldu. “Onar” tekrar açar."
+                             : "Oyunların ve girişin silinmez.")
+                    }
+                    .fixedSize()
+                    .disabled(openingSteam || store.busy.contains(bottle.name))
+                    .help("Steam bir güncellemeden sonra bozulursa kullan. Önce programları kapat.")
+                }
                 Button("Hepsini Durdur", systemImage: "stop.fill") {
                     stopping = true
                     Task { await store.stop(bottle); stopping = false }
@@ -166,6 +186,19 @@ private struct BottleView: View {
                     try await store.installSteam(in: bottle)
                 }
             } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func steamCare(_ work: @escaping (Bottle) async throws -> Void) {
+        openingSteam = true
+        Task {
+            do {
+                try await work(bottle)
+                steam()
+            } catch {
+                openingSteam = false
+                self.error = error.localizedDescription
+            }
         }
     }
 

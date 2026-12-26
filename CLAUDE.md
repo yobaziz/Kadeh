@@ -49,6 +49,10 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
   3. Köprü görüntüyü CAContext ile dışa verir, Wine'ın kendi `WM_MACDRV_CREATE_REMOTE_LAYER` mesajıyla pencerenin sahibine gösterir.
 - Retina modu (Wine `RetinaMode`) bu yolda hesaba katılmadı; açılırsa yerleşim kayabilir.
 - Örnek projenin yolu (steamwebhelper'ı sarmalayıcıyla değiştirip `--single-process`) kullanılmadı: her Steam güncellemesinde bozulabilir.
+- Güncellemeye dayanıklılık (`SteamCare.swift`): Steam açılmadan önce, son iki arayüz açılışı çökmesizse o sürüm `<bottle>/steam-yedek/<sürüm>` içine APFS kopyasıyla yedeklenir (en yeni 2 sürüm). "Onar" arayüz dosyalarını siler, Steam kendi paketinden geri koyar. "Çalışan Sürüme Dön" yedeği koyar ve `steam.cfg` ile güncellemeyi kilitler; "Onar" kilidi açar. `steamapps`, `userdata`, `config` hiçbir adımda değişmez.
+- Sınır: Çökmeden siyah kalan bir sürüm sağlam sanılıp yedeklenebilir; bu yüzden iki sürüm saklanır. Valve eski sürümle girişi bir gün kapatabilir; geri dönüş geçici çözümdür.
+- Hız ölçümü (26.12.2026): köprü kare başına ~0,1 ms ekliyor, arayüz 120 kare/sn çiziyor, menü taklidi 12 ms, pencere taşıma ~3-5 ms, küçültüp geri açma ~0,7 sn (Steam'siz denemede de en kötü 0,66 sn). Kalan yavaşlığın sebebi kesinleşmedi; en güçlü aday Rosetta altında Steam'in JavaScript'i. Kanıtsız hız ayarı ekleme.
+- Gerçek Steam'le uçtan uca test: girişsiz bir kopyayla `KADEH_STEAM_KOK=<klasör> swift test`.
 - Kontrol: Steam klasöründe `logs/cef_log.txt` içinde "has crashed" olmamalı, Kadeh logunda "baska surecin penceresi" görünmeli.
 
 ## Aşamalar
