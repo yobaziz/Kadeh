@@ -19,7 +19,7 @@ Kişisel bir projedir, erken aşamadadır. Apple, Valve veya CodeWeavers ile ilg
 ## Kurulum
 
 ```bash
-scripts/setup-wine.sh
+scripts/setup-wine.sh "<Wine Staging 11.16 uygulamasının içindeki wine klasörü>"
 scripts/setup-dxmt.sh
 scripts/setup-d3dmetal.sh <Game Porting Toolkit arşivi>
 scripts/build.sh
