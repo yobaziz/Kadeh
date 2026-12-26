@@ -41,6 +41,13 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Üçgenin renk testi ekranda görünmeyi **kanıtlamaz**. Logdaki `kopru: ... cizim alani` satırına da bak: 0x0 ise görüntü yoktur.
 - DXMT yalnızca DirectX 10 ve 11 içindir; DX9 ve DX12 kapsam dışı. nvapi/nvngx bilerek kurulmadı.
 
+### Performans (26.12.2026 ölçümü, Aviassembly menüsü, M2 8 çekirdekli GPU)
+- Darboğaz ekran kartı: GPU %99, wineserver %2, oyun içinde ana iş parçacığı ~%23. msync'li başka Wine bu oyunda işe yaramaz; başka oyunda önce wineserver yüküne bak.
+- 1080p 47 fps, 720p 72 fps. Oyun içinde gölge+SSAO+AA kapalı/açık: 71/21 fps (tek ölçüm). Kazanç oyunun kendi çözünürlük ve efekt ayarında.
+- Aynı ölçümde fare tek başına menüde fps düşürmedi (47 sabit); oyuna girince düşüyor.
+- MetalFX (`DXMT_METALFX_SPATIAL_SWAPCHAIN`) eklenmedi: Unity çerçevesiz tam ekranda zaten hep 1080p yüzeye çizip kendi büyütüyor, faydası görülmedi.
+- "FPS" anahtarı `KADEH_FPS=1` verir; köprü göstergeyi yalnızca oyunun kendi penceresine koyar. Sayıyla ölçmek için `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`, satırlar programın stderr'ine düşer.
+
 ### Oyun içi videolar
 - DXMT 0.81 NV12 biçimini bilmiyor (istek açık: 3Shain/dxmt#229). `setup-dxmt.sh`, `winegstreamer.dll` içinde çözücünün D3D11 sözünü 1'den 0'a çevirir; oyun videoyu normal bellekten alır. Yalnızca `wine-dxmt` kopyasında.
 - İşaret: logda "invalid format: 103" ve "Failed to initialize allocator" (Pukey Goddess'ta 37 video, 370 satır).

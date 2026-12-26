@@ -35,7 +35,7 @@ struct Wine: Sendable {
     var dxmtLoader: URL { paths.dxmtWine.appending(path: "bin/wine") }
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
-    func environment(prefix: URL, verbose: Bool) -> [String: String] {
+    func environment(prefix: URL, verbose: Bool, fps: Bool = false) -> [String: String] {
         // Bütün ortamı devretmek yerine yalnızca gerekenleri veriyoruz: her açılış aynı davransın.
         let inherited = ProcessInfo.processInfo.environment
         var env = [String: String]()
@@ -47,6 +47,8 @@ struct Wine: Sendable {
         // Hatalar her zaman görünür. "fixme" satırları çok ve yavaşlatıcı; yalnızca ayrıntılı logda açık.
         env["WINEDEBUG"] = verbose ? "" : "fixme-all"
         env["MVK_CONFIG_LOG_LEVEL"] = verbose ? "3" : "1"
+        // Köprü okur: oyun penceresinde Metal'in fps göstergesini açar.
+        if fps { env["KADEH_FPS"] = "1" }
         // Mac'e kendiliğinden kısayol eklemesin.
         env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
         return env
@@ -67,7 +69,7 @@ struct Wine: Sendable {
     /// Süreci başlatır. Çıktı doğrudan log dosyasına gider; uygulama kapansa da Wine etkilenmez.
     func start(
         _ executable: URL, _ arguments: [String], prefix: URL, log: URL?,
-        directory: URL? = nil, verbose: Bool = false,
+        directory: URL? = nil, verbose: Bool = false, fps: Bool = false,
         onExit: @escaping @Sendable (Int32, Process.TerminationReason) -> Void
     ) throws -> Process {
         let output: FileHandle
@@ -81,7 +83,7 @@ struct Wine: Sendable {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.environment = environment(prefix: prefix, verbose: verbose)
+        process.environment = environment(prefix: prefix, verbose: verbose, fps: fps)
         process.currentDirectoryURL = directory ?? prefix
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output

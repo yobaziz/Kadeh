@@ -288,7 +288,14 @@ static void *create_metal_view(void *hwnd, id<MTLDevice> device) {
 static void *get_metal_layer(NSView *view) {
     if ([view isKindOfClass:[KadehRemoteView class]]) return ((KadehRemoteView *)view)->layer;
     __block CALayer *layer = nil;
-    on_main(^{ layer = view.layer; });
+    on_main(^{
+        layer = view.layer;
+        // Apple'ın kendi göstergesi. MTL_HUD_ENABLED yerine katmana özel açılır ki Steam menülerinde çıkmasın.
+        if (getenv("KADEH_FPS") && [layer isKindOfClass:[CAMetalLayer class]]) {
+            ((CAMetalLayer *)layer).developerHUDProperties = @{@"mode": @"default"};
+            fprintf(stderr, "info:  kopru: FPS gostergesi acik\n");
+        }
+    });
     return layer;
 }
 

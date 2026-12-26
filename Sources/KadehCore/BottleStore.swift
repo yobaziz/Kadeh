@@ -50,6 +50,9 @@ public final class BottleStore {
     /// Steam arayüzü art arda çöktüyse o bottle. Kullanıcıya onarma önerilir.
     public var steamTrouble: String?
 
+    /// Oyunlarda fps göstergesi. Yalnızca DXMT ile çizen programlarda çıkar; sonraki açılışta geçerli olur.
+    @ObservationIgnored public var showsFPS = false
+
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
     private let wine: Wine
@@ -159,7 +162,7 @@ public final class BottleStore {
         trimRuns(of: bottle.name)
         do {
             run.process = try wine.start(
-                dxmt ? wine.dxmtLoader : wine.loader, command, prefix: bottle.url, log: log, directory: directory, verbose: verbose
+                dxmt ? wine.dxmtLoader : wine.loader, command, prefix: bottle.url, log: log, directory: directory, verbose: verbose, fps: showsFPS
             ) { [weak self] code, reason in
                 Task { @MainActor in await self?.finished(run, in: bottle, code: code, reason: reason) }
             }

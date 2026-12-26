@@ -126,6 +126,17 @@ func dxmtSwitch() async throws {
         #expect(run.text.contains("pencere icerigi {{0, 0}, {632, 446}}, cizim alani {{0, 0}, {632, 446}}, gorunur 1"),
                 "\(run.text)")
     }
+    // FPS göstergesi yalnızca istenince ve yalnızca oyunun kendi penceresinde
+    for (on, mode) in [(true, []), (false, []), (true, ["dogrudan"])] {
+        store.showsFPS = on
+        let run = try store.launch([triangle(64).path, "60"] + mode, title: "fps", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.state == .exited(0))
+        #expect(try await waitUntil(3) { run.text.contains("TAMAM") })
+        #expect(run.text.contains("FPS gostergesi") == (on && mode.isEmpty))
+    }
+    store.showsFPS = false
+
     // Oyun içi video: Unreal çözücüye D3D11 ile bağlanır; DXMT NV12 bilmediği için bir zamanlar 0 kare geliyordu.
     let video = URL(filePath: #filePath).appending(path: "../../../tools/video").standardized
     for bits in [64, 32] {

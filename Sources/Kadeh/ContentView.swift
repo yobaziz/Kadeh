@@ -47,7 +47,7 @@ struct ContentView: View {
                                        description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
             }
         }
-        .frame(minWidth: 980, minHeight: 400)
+        .frame(minWidth: 1040, minHeight: 400)
         .alert("Yeni bottle", isPresented: $askingName) {
             TextField("İsim", text: $newName)
             Button("Oluştur") { create(newName) }
@@ -99,6 +99,7 @@ private struct BottleView: View {
     let bottle: Bottle
     @Binding var error: String?
     @AppStorage("ayrintiliLog") private var verbose = false
+    @AppStorage("fpsGostergesi") private var showsFPS = false
     @State private var shown: Run.ID?
     @State private var stopping = false
     @State private var openingSteam = false
@@ -139,6 +140,9 @@ private struct BottleView: View {
                 Toggle("DXMT", isOn: .init(get: { bottle.usesDXMT }, set: setDXMT))
                     .disabled(store.busy.contains(bottle.name))
                     .help("DirectX 10 ve 11 oyunlarını Mac'in ekran kartına (Metal) çevirir. Değiştirmek için önce programları kapat.")
+                Toggle("FPS", isOn: $showsFPS)
+                    .onChange(of: showsFPS, initial: true) { store.showsFPS = showsFPS }
+                    .help("Oyunun köşesinde kare hızını gösterir. DXMT ile çalışan oyunlarda, sonraki açılışta geçerli olur. Steam açıksa kapatıp aç.")
                 Toggle("Ayrıntılı log", isOn: $verbose)
                     .help("Sorun ararken aç. Programları yavaşlatabilir; sonraki çalıştırmada geçerli olur.")
             }
