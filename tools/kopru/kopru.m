@@ -11,8 +11,11 @@
 // DXMT için: winemetal.so adıyla yüklenir, asıl DXMT kütüphanesini (winemetal-dxmt.so) aynen dışarı aktarır.
 // D3DMetal için: kadeh-kopru.so adıyla yüklenir; aynı tabloyu kullanır (tools/d3dmetal).
 #import <Cocoa/Cocoa.h>
+#import <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
 #include <dlfcn.h>
 #include <pthread.h>
 
@@ -336,14 +339,130 @@ static void *create_metal_view(void *hwnd, id<MTLDevice> device) {
 
 // Apple'ın kendi FPS göstergesi. Metal ilk kullanılmadan önce ortamdan açılmalı; katmanın developerHUDProperties
 // ayarı tek başına hiçbir şey göstermez. Steam'in menülerinde çıkmasın diye onun süreçleri atlanır.
+static BOOL shows_fps;
 __attribute__((constructor)) static void enable_fps_display(void) {
     if (!getenv("KADEH_FPS")) return;
     for (NSString *arg in NSProcessInfo.processInfo.arguments) {
         NSString *name = [arg componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\/"]].lastObject;
         if ([name.lowercaseString hasPrefix:@"steam"]) return;
     }
+    shows_fps = YES;
     setenv("MTL_HUD_ENABLED", "1", 1);
     setenv("MTL_HUD_LOG_ENABLED", "1", 1);  // kare süreleri loga da yazılır
+}
+
+// Göstergenin yanına bütün Mac'in durumu: CPU, GPU, RAM, sıcaklık. Hepsi şifresiz okunur; okunamayan "-" görünür.
+// Apple'ın göstergesine satır eklemek (addLabel:after:) denendi: satırlar kayboluyor, D3DMetal'de hiç çıkmıyor.
+static NSString *cpu_use(void) {
+    static uint32_t last[CPU_STATE_MAX];
+    host_cpu_load_info_data_t now;
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&now, &count)) return @"-";
+    uint32_t total = 0, idle = now.cpu_ticks[CPU_STATE_IDLE] - last[CPU_STATE_IDLE];
+    for (int i = 0; i < CPU_STATE_MAX; i++) {
+        total += now.cpu_ticks[i] - last[i];
+        last[i] = now.cpu_ticks[i];
+    }
+    return total ? [NSString stringWithFormat:@"%%%2.0f", 100.0 * (total - idle) / total] : @"-";
+}
+
+static NSString *gpu_use(void) {
+    NSString *result = @"-";
+    io_iterator_t list;
+    if (IOServiceGetMatchingServices(0, IOServiceMatching("IOAccelerator"), &list)) return result;
+    for (io_object_t gpu; (gpu = IOIteratorNext(list)); IOObjectRelease(gpu)) {
+        NSDictionary *stats = [(id)IORegistryEntryCreateCFProperty(gpu, CFSTR("PerformanceStatistics"), NULL, 0) autorelease];
+        NSNumber *use = [stats isKindOfClass:[NSDictionary class]] ? stats[@"Device Utilization %"] : nil;
+        if (use) result = [NSString stringWithFormat:@"%%%2d", use.intValue];
+    }
+    IOObjectRelease(list);
+    return result;
+}
+
+// Etkinlik Monitörü'ndeki "Kullanılan Bellek": programlar + sistem + sıkıştırılmış.
+static NSString *ram_use(void) {
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_size_t page;
+    if (host_page_size(mach_host_self(), &page) ||
+        host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &count)) return @"-";
+    double used = (double)page * ((double)vm.internal_page_count - vm.purgeable_count + vm.wire_count + vm.compressor_page_count);
+    double gb = 1 << 30;
+    return [NSString stringWithFormat:@"%.1f/%.0f GB", used / gb, NSProcessInfo.processInfo.physicalMemory / gb];
+}
+
+// Çipin içindeki sensörlerin ("tdie") ortalaması. Sensör listesi pahalıdır, bir kez alınır.
+static NSString *temperature(void) {
+    static NSMutableArray *sensors;
+    static CFTypeRef (*copy_event)(CFTypeRef, int64_t, int32_t, int64_t);
+    static double (*value)(CFTypeRef, int32_t);
+    if (!sensors) {
+        sensors = [NSMutableArray new];
+        CFTypeRef (*create)(CFAllocatorRef) = dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreate");
+        void (*match)(CFTypeRef, CFDictionaryRef) = dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetMatching");
+        CFArrayRef (*services)(CFTypeRef) = dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCopyServices");
+        CFTypeRef (*property)(CFTypeRef, CFStringRef) = dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyProperty");
+        copy_event = dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyEvent");
+        value = dlsym(RTLD_DEFAULT, "IOHIDEventGetFloatValue");
+        CFTypeRef client = create && match && services && property && copy_event && value ? create(NULL) : NULL;
+        if (client) {  // sensörler yaşadıkça client da yaşamalı; bırakılmaz
+            match(client, (CFDictionaryRef)@{@"PrimaryUsagePage": @0xff00, @"PrimaryUsage": @5});
+            for (id sensor in [(id)services(client) autorelease]) {
+                NSString *name = [(id)property(sensor, CFSTR("Product")) autorelease];
+                if ([name isKindOfClass:[NSString class]] && [name containsString:@"tdie"]) [sensors addObject:sensor];
+            }
+        }
+    }
+    double sum = 0;
+    int count = 0;
+    for (id sensor in sensors) {
+        CFTypeRef event = copy_event(sensor, 15, 0, 0);  // 15: sıcaklık olayı
+        if (!event) continue;
+        double degrees = value(event, 15 << 16);
+        CFRelease(event);
+        if (degrees > 0 && degrees < 150) sum += degrees, count++;
+    }
+    return count ? [NSString stringWithFormat:@"%.0f°C", sum / count] : @"-";
+}
+
+// Oyunun katmanının sol üst köşesine tek satır koyar. Pencere yenilenirse aynı kutu yeni katmana taşınır.
+static void show_mac_state(CALayer *layer) {
+    static CATextLayer *box;
+    if (!box) {
+        NSFont *font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium];
+        box = [CATextLayer new];
+        box.font = font;
+        box.fontSize = font.pointSize;
+        box.foregroundColor = NSColor.whiteColor.CGColor;
+        box.backgroundColor = [NSColor colorWithWhite:0 alpha:0.7].CGColor;
+        box.cornerRadius = 5;
+        box.alignmentMode = kCAAlignmentCenter;
+        box.zPosition = 1000;
+        dispatch_queue_t queue = dispatch_queue_create("kadeh.gosterge", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
+        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC, NSEC_PER_SEC / 4);
+        __block BOOL logged = NO;
+        dispatch_source_set_event_handler(timer, ^{
+            @autoreleasepool {
+                NSString *text = [NSString stringWithFormat:@"CPU %@  GPU %@  RAM %@  %@", cpu_use(), gpu_use(), ram_use(), temperature()];
+                if (!logged) fprintf(stderr, "info:  kopru: Mac durumu %s\n", text.UTF8String);
+                logged = YES;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    CGFloat width = ceil([text sizeWithAttributes:@{NSFontAttributeName: font}].width) + 16;
+                    CALayer *parent = box.superlayer;
+                    [CATransaction begin];
+                    [CATransaction setDisableActions:YES];
+                    box.string = text;
+                    box.contentsScale = parent.contentsScale;
+                    BOOL top_is_zero = parent.contentsAreFlipped;
+                    box.frame = CGRectMake(10, top_is_zero ? 10 : parent.bounds.size.height - 28, width, 18);
+                    [CATransaction commit];
+                });
+            }
+        });
+        dispatch_resume(timer);
+    }
+    if (box.superlayer != layer) [layer addSublayer:box];
 }
 
 static void *get_metal_layer(NSView *view) {
@@ -351,6 +470,7 @@ static void *get_metal_layer(NSView *view) {
     __block CALayer *layer = nil;
     on_main(^{
         layer = view.layer;
+        if (shows_fps && [layer isKindOfClass:[CAMetalLayer class]]) show_mac_state(layer);
     });
     return layer;
 }

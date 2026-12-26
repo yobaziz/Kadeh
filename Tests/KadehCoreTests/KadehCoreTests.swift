@@ -139,6 +139,9 @@ func dxmtSwitch() async throws {
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) { run.text.contains("TAMAM") })
         #expect(run.text.contains("metal-HUD") == (on && program != steamLike))
+        // CPU, GPU, RAM ve sıcaklığın hepsi okunmuş olmalı (okunamayan "-" görünür)
+        let state = /Mac durumu CPU % ?\d+  GPU % ?\d+  RAM \d+\.\d\/\d+ GB  \d+°C/
+        #expect(run.text.contains(state) == (on && program != steamLike), "\(run.text)")
     }
     store.showsFPS = false
 
@@ -194,7 +197,7 @@ func d3dMetal() async throws {
         #expect(try await waitUntil { !run.isRunning })
         #expect(run.state == .exited(0))
         #expect(try await waitUntil(3) {
-            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("metal-HUD")
+            run.text.contains("Ekran karti: \(card)") && run.text.contains("TAMAM") && run.text.contains("metal-HUD") && run.text.contains("Mac durumu CPU")
                 && run.text.contains("cizim alani {{0, 0}, {632, 446}}, gorunur 1")
         }, "\(run.text)")
     }

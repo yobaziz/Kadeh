@@ -48,6 +48,10 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Aynı ölçümde fare tek başına menüde fps düşürmedi (47 sabit); oyuna girince düşüyor.
 - MetalFX (`DXMT_METALFX_SPATIAL_SWAPCHAIN`) eklenmedi: Unity çerçevesiz tam ekranda zaten hep 1080p yüzeye çizip kendi büyütüyor, faydası görülmedi.
 - "FPS" anahtarı `KADEH_FPS=1` verir; köprü yüklenirken Apple'ın göstergesini (`MTL_HUD_ENABLED`) açar, adı "steam" ile başlayan programları atlar. Katmanın `developerHUDProperties` ayarı tek başına **hiçbir şey göstermez** (denendi). Gösterge hangi çevirmenin çalıştığını da yazar; kare süreleri `metal-HUD` satırı olarak loga düşer. Sayıyla ölçmek için `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`, satırlar programın stderr'ine düşer.
+- FPS açıkken sol üstte Mac'in tamamının CPU, GPU, RAM ve sıcaklığı da görünür (2 sn'de bir, `show_mac_state`). Apple'ın göstergesine satır eklemek (`addLabel:after:`) güvenilmez: satırlar kayboluyor, D3DMetal'de hiç çıkmıyor. Kutunun hıza etkisi yok (tek koşuda açıp kapatarak: 42 / 40 fps).
+- **Ölçerken ısı yanıltır:** Mac ısınınca aynı sahne bir dakikada 64'ten 37 fps'ye iniyor. Ayrı koşuları kıyaslama; tek koşu içinde değiştir veya sırayı karıştır, arka planı kontrol et.
+- Kullanıcının kendi oyununda (26.12.2026, Aviassembly oyun içi, sırayla): D3DMetal medyan 60, DXMT 38, D3DMetal 52 fps. Kullanıcı D3DMetal'de takılmanın da az olduğunu söylüyor.
+- Açık Steam penceresi arkada ekran kartının ~%21'ini kullanıyordu (tek gözlem, ucgen/Aviassembly ölçülürken).
 
 - Kullanıcının oyun içi sonuçları: Aviassembly 1080p ~20 fps, Pukey Goddess 1080p en düşük ayar ~60 fps. Yukarıdaki sabit sayılar menüdendir; Aviassembly'nin oyun içi yavaşlığının sebebi **bulunmadı** (çeviri katmanı mı, oyunun kendisi mi belli değil).
 - Karar: çözünürlük düşürmek yerine 1080p + düşük ayar tercih ediliyor.
