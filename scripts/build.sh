@@ -10,5 +10,6 @@ cp .build/release/Kadeh "$APP/Contents/MacOS/Kadeh"
 strip -x "$APP/Contents/MacOS/Kadeh"
 cp scripts/Kadeh.icns "$APP/Contents/Resources/"
 cp scripts/Info.plist "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP"
+# Kimlik her derlemede aynı kalsın; yoksa macOS verilen izinleri unutur ve yeniden sorar.
+codesign --force --sign - -r='designated => identifier "local.kadeh.app"' "$APP"
 du -sh "$APP"

@@ -26,12 +26,22 @@ private func testPaths(_ root: URL) -> Paths {
           bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs"))
 }
 
+/// Mac'te tek "öndeki pencere" vardır. Ona bağlı bölümler, başka testin penceresi odağı kapmasın diye sırayla koşar.
+@MainActor private enum Focus {
+    static var taken = false
+    static func take() async throws {
+        while taken { try await Task.sleep(for: .milliseconds(200)) }
+        taken = true
+    }
+    static func give() { taken = false }
+}
+
 private func triangle(_ bits: Int) -> URL {
     URL(filePath: #filePath).appending(path: "../../../tools/ucgen/ucgen\(bits).exe").standardized
 }
 
 /// Gerçek Wine ile, geçici bir klasörde uçtan uca test.
-@MainActor @Test(.timeLimit(.minutes(4)))
+@MainActor @Test(.timeLimit(.minutes(6)))
 func wineEndToEnd() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -41,6 +51,14 @@ func wineEndToEnd() async throws {
     try await store.create("Türkçe İsim 1")
     let bottle = try #require(store.bottles.first)
     #expect(bottle.isReady)
+    // Oyunlar Mac'teki Belgeler, Müzik gibi klasörlere bağlanmamalı: her biri ayrı izin sorusu demek.
+    let user = bottle.url.appending(path: "drive_c/users/\(NSUserName())")
+    func links() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: user.path)
+            .filter { (try? FileManager.default.destinationOfSymbolicLink(atPath: user.appending(path: $0).path)) != nil }
+    }
+    #expect(try links().isEmpty)
+    #expect(FileManager.default.fileExists(atPath: user.appending(path: "Documents").path))
     #expect(store.creating == nil)
     await #expect(throws: KadehError.nameTaken) { try await store.create("Türkçe İsim 1") }
     await #expect(throws: KadehError.badName) { try await store.create("a/b") }
@@ -103,7 +121,7 @@ func wineEndToEnd() async throws {
 }
 
 /// DXMT'nin bottle bazında açılıp kapanması. Ayrı bottle kullandığı için diğer testle aynı anda çalışır.
-@MainActor @Test(.timeLimit(.minutes(4)))
+@MainActor @Test(.timeLimit(.minutes(6)))
 func dxmtSwitch() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -158,6 +176,8 @@ func dxmtSwitch() async throws {
     let fast = try #require(freed.text.firstMatch(of: /300 kare, (\d+) ms: TAMAM/).flatMap { Int($0.1) })
     #expect(fast < 8_500, "\(fast)")
 
+    try await Focus.take()
+    defer { Focus.give() }
     // Steam gibi çizen pencere (sahibi başka süreç) öndeyken tam hızda, önünde oyun varken yavaş olmalı
     let menu = try store.launch([triangle(64).path, "100000", "yabanci"], title: "menü", in: bottle)
     #expect(try await waitUntil { menu.text.contains("baska surecin penceresi") })
@@ -205,7 +225,7 @@ func dxmtSwitch() async throws {
 }
 
 /// Apple'ın çevirmeni. 64 bit oyun onu, 32 bit oyun ve Steam arayüzü DXMT'yi kullanmalı.
-@MainActor @Test(.enabled(if: FileManager.default.fileExists(atPath: testPaths(URL(filePath: "/yok")).d3dMetalWine.path)), .timeLimit(.minutes(4)))
+@MainActor @Test(.enabled(if: FileManager.default.fileExists(atPath: testPaths(URL(filePath: "/yok")).d3dMetalWine.path)), .timeLimit(.minutes(6)))
 func d3dMetal() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -232,6 +252,8 @@ func d3dMetal() async throws {
     #expect(try await waitUntil { !run.isRunning })
     #expect(try await waitUntil(3) { run.text.contains("kare 60") && run.text.contains("TAMAM") }, "\(run.text)")
 
+    try await Focus.take()
+    defer { Focus.give() }
     // Büyütme: oyun küçük ekran görür, köprü MetalFX ile büyütür; fare doğru yere düşer; kapanınca ekran eski boyuna döner.
     let game = root.appending(path: "oyun.exe")
     var program = try Data(contentsOf: triangle(64))
@@ -258,6 +280,21 @@ func d3dMetal() async throws {
     #expect(widths == widths.sorted(by: >) && Set(widths).count == 4, "\(widths)")
     store.upscaling = .off
     #expect(try await screenWidth() == full)
+
+    // Kare üretme: ekrana oyunun çizdiğinin yaklaşık iki katı kare gitmeli, yardımcı oyunla birlikte kapanmalı.
+    store.generatesFrames = true
+    store.overlay = .simple
+    store.fpsLimit = 30
+    let doubled = try store.launch([game.path, "500"], title: "kare", in: bottle)
+    #expect(try await waitUntil { !doubled.isRunning })
+    #expect(doubled.state == .exited(0))
+    #expect(doubled.text.contains(/kare uretme 632x446 -> 632x446 hazir/), "\(doubled.text)")
+    let rates = doubled.text.matches(of: /FPS (\d+)>(\d+)/).compactMap { match in Int(match.1).flatMap { a in Int(match.2).map { (a, $0) } } }
+    #expect(rates.suffix(3).allSatisfy { $0.1 >= $0.0 * 3 / 2 } && rates.count >= 3, "\(rates)")
+    #expect(try await waitUntil(5) { (try? Process.run(URL(filePath: "/usr/bin/pgrep"), arguments: ["-x", "kadeh-kare"])).map { $0.waitUntilExit(); return $0.terminationStatus == 1 } ?? false })
+    store.generatesFrames = false
+    store.overlay = .medium
+    store.fpsLimit = 0
 
     // Steam arayüzü dosyaları: D3DMetal'de yerine konur, DXMT'de kaldırılır, Steam'in kendi dosyasına dokunulmaz.
     let wine = Wine(paths: testPaths(root)), steam = root.appending(path: "Steam")

@@ -55,7 +55,9 @@ public final class BottleStore {
     @ObservationIgnored public var fpsLimit = 0 { didSet { saveGameSettings() } }
     /// Yalnızca D3DMetal kullanan 64 bit oyunlarda; oyunun bir sonraki açılışında geçerli olur.
     @ObservationIgnored public var upscaling = Upscaling.off { didSet { saveGameSettings() } }
-    private func saveGameSettings() { wine.writeGameSettings(overlay: overlay, fpsLimit: fpsLimit, upscaling: upscaling) }
+    /// İki kare arasına bir kare daha koyar. D3DMetal kullanan 64 bit oyunlarda; oyun açıkken de değişir.
+    @ObservationIgnored public var generatesFrames = false { didSet { saveGameSettings() } }
+    private func saveGameSettings() { wine.writeGameSettings(overlay: overlay, fpsLimit: fpsLimit, upscaling: upscaling, generatesFrames: generatesFrames) }
 
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
@@ -129,6 +131,7 @@ public final class BottleStore {
             // Yarım kalan kurulum tamamlanırken kayıt zaten silinmiş olabilir.
             guard code == 0 || step == Self.optionalStep else { throw KadehError.setupFailed(step, code) }
         }
+        try wine.separateUserFolders(prefix: url)
         try Data().write(to: url.appending(path: Self.marker))
     }
 
@@ -166,6 +169,7 @@ public final class BottleStore {
         let graphics = graphics(of: bottle)
         try checkInstalled(graphics)
         try wine.prepare(graphics, prefix: bottle.url)
+        if !busy.contains(bottle.name) { try wine.separateUserFolders(prefix: bottle.url) }
         let log = try newLog(named: "\(bottle.name)-\(title)")
         let run = Run(title: title, bottle: bottle.name, logFile: log)
         run.tail = try LogTail(url: log) { [weak run] text in

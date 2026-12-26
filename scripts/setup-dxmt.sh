@@ -47,7 +47,7 @@ cp "$TMP/dxmt/x86_64-unix/winemetal.so" "$REAL"
 install_name_tool -id @loader_path/winemetal-dxmt.so "$REAL" 2>/dev/null
 codesign --force --sign - "$REAL" 2>/dev/null
 clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -Wall -fvisibility=hidden -dynamiclib \
-    -install_name @rpath/winemetal.so -framework Cocoa -framework IOKit -framework Metal -framework MetalFX -framework QuartzCore \
+    -install_name @rpath/winemetal.so -framework Cocoa -framework IOKit -framework IOSurface -framework Metal -framework MetalFX -framework QuartzCore \
     -Wl,-reexport_library,"$REAL" -o "$LIB/x86_64-unix/winemetal.so" tools/kopru/kopru.m
 
 rm -rf "$TARGET"

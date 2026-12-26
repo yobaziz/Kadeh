@@ -11,4 +11,11 @@
 <key>CFBundleDevelopmentRegion</key><string>tr</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Açtığın bir oyun sesli sohbet için mikrofonu kullanmak istiyor.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Steam ve oyunlar evindeki ağda başka cihazları arıyor. İzin vermezsen de internetten oynayabilirsin.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Açtığın bir Windows programı takılı diske bakmak istiyor.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>Açtığın bir Windows programı ağdaki bir diske bakmak istiyor.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>İndirilenler klasöründen seçtiğin Windows programını açmak için.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Masaüstünden seçtiğin Windows programını açmak için.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Belgeler klasöründen seçtiğin Windows programını açmak için.</string>
 </dict></plist>

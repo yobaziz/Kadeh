@@ -71,9 +71,9 @@ struct Wine: Sendable {
 
     private var gameSettings: URL { paths.bottles.appending(path: ".oyun-ayari") }
 
-    func writeGameSettings(overlay: Overlay, fpsLimit: Int, upscaling: Upscaling) {
+    func writeGameSettings(overlay: Overlay, fpsLimit: Int, upscaling: Upscaling, generatesFrames: Bool) {
         try? FileManager.default.createDirectory(at: paths.bottles, withIntermediateDirectories: true)
-        try? Data("\(overlay.rawValue) \(fpsLimit) \(upscaling.rawValue)\n".utf8).write(to: gameSettings, options: .atomic)
+        try? Data("\(overlay.rawValue) \(fpsLimit) \(upscaling.rawValue) \(generatesFrames ? 1 : 0)\n".utf8).write(to: gameSettings, options: .atomic)
     }
 
     func environment(prefix: URL, verbose: Bool) -> [String: String] {
@@ -105,6 +105,22 @@ struct Wine: Sendable {
         guard graphics == .d3dMetal else { return }
         try copy(paths.d3dMetalWine.appending(path: "lib/wine/x86_64-windows/kadeh.dll"),
                  to: prefix.appending(path: "drive_c/windows/system32/kadeh.dll"))
+    }
+
+    /// Wine, Masaüstü/Belgeler/Müzik gibi klasörleri Mac'teki gerçeklerine bağlar. Oyun oralara her baktığında macOS
+    /// ayrı izin sorar ve oyun kişisel dosyaları görür. Bağları bottle'ın kendi klasörleriyle değiştirir.
+    /// Yalnızca bağ silinir; Mac'teki klasörlere ve içindekilere dokunulmaz.
+    func separateUserFolders(prefix: URL) throws {
+        let files = FileManager.default
+        let users = prefix.appending(path: "drive_c/users")
+        for user in (try? files.contentsOfDirectory(at: users, includingPropertiesForKeys: nil)) ?? [] {
+            for name in (try? files.contentsOfDirectory(atPath: user.path)) ?? [] {
+                let folder = user.appending(path: name)
+                guard let target = try? files.destinationOfSymbolicLink(atPath: folder.path), target.hasPrefix("/") else { continue }
+                try files.removeItem(at: folder)
+                try files.createDirectory(at: folder, withIntermediateDirectories: false)
+            }
+        }
     }
 
     /// Steam arayüzü pencereyi başka bir sürece çizdirir; D3DMetal bunu bilmez, DXMT + köprü bilir.

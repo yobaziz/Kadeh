@@ -118,6 +118,7 @@ private struct BottleView: View {
     @AppStorage("gosterge") private var overlay = UserDefaults.standard.bool(forKey: "fpsGostergesi") ? Overlay.medium.rawValue : 0
     @AppStorage("fpsSiniri") private var fpsLimit = 0
     @AppStorage("buyutme") private var upscaling = 0
+    @AppStorage("kareUretme") private var generatesFrames = false
     @AppStorage("kayitlarAcik") private var showsLog = false
     @State private var shown: Run.ID?
     @State private var stopping = false
@@ -146,6 +147,13 @@ private struct BottleView: View {
                     }
                 }
                 Section("Oyun sırasında") {
+                    setting("Kare üretme", framesNote) {
+                        Picker("Kare üretme", selection: bottle.graphics == .d3dMetal ? $generatesFrames : .constant(false)) {
+                            Text("Kapalı").tag(false)
+                            Text("2 kat").tag(true)
+                        }
+                        .disabled(bottle.graphics != .d3dMetal)
+                    }
                     setting("FPS sınırı", "Sabit hız, daha az ısınma. Oyun açıkken de değişir.") {
                         Picker("FPS sınırı", selection: $fpsLimit) {
                             Text("Yok").tag(0)
@@ -169,6 +177,7 @@ private struct BottleView: View {
         .toolbar { ToolbarItem(placement: .primaryAction) { moreMenu } }
         .onChange(of: fpsLimit, initial: true) { store.fpsLimit = fpsLimit }
         .onChange(of: overlay, initial: true) { store.overlay = Overlay(rawValue: overlay) ?? .off }
+        .onChange(of: generatesFrames, initial: true) { store.generatesFrames = generatesFrames }
         .onChange(of: upscaling, initial: true) { store.upscaling = Upscaling(rawValue: upscaling) ?? .off }
     }
 
@@ -251,6 +260,14 @@ private struct BottleView: View {
         case .performance: "En hızlısı. İnce ayrıntılar yumuşar."
         }
         return busy ? mode + " Oyunu yeniden açınca değişir." : mode
+    }
+
+    private var framesNote: String {
+        guard bottle.graphics == .d3dMetal else { return "Yalnızca D3DMetal ile çalışır." }
+        guard generatesFrames else { return "Araya yapay kare koyup hareketi akıcılaştırır." }
+        return upscaling >= Upscaling.balanced.rawValue
+            ? "Hareket daha akıcı, tepki biraz daha geç."
+            : "Büyütme Dengeli veya Performans'tayken en iyisi."
     }
 
     private var overlayNote: String {

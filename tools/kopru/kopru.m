@@ -16,10 +16,13 @@
 #import <MetalFX/MetalFX.h>
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <objc/runtime.h>
 #include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 
@@ -374,18 +377,27 @@ static struct { double times[1000]; int count, fresh; double last, since; } fram
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
-// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3>". Saniyede bir okunur, oyun açıkken de değişir.
+// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3> <kare üretme 0-1>". Saniyede bir okunur, oyun açıkken de değişir.
 static const char *settings_file;
-static _Atomic int overlay, fps_limit, upscale;
+static _Atomic int overlay, fps_limit, upscale, generate;
+
+#include "kare.h"
+
+// Bu dosya iki adla derlenir: D3DMetal için kadeh-kopru.so, DXMT için winemetal.so.
+static BOOL is_d3dmetal(void) {
+    Dl_info self;
+    return dladdr((void *)is_d3dmetal, &self) && strstr(self.dli_fname, "kadeh-kopru");
+}
 
 static void read_settings(void) {
-    int shown, limit, mode;
+    int shown, limit, mode, frame;
     FILE *file = fopen(settings_file, "r");
     if (!file) return;
-    if (fscanf(file, "%d %d %d", &shown, &limit, &mode) == 3) {
+    if (fscanf(file, "%d %d %d %d", &shown, &limit, &mode, &frame) == 4) {
         overlay = shown;
         fps_limit = limit;
         upscale = mode;
+        generate = frame && is_d3dmetal();
     }
     fclose(file);
 }
@@ -393,7 +405,10 @@ static void read_settings(void) {
 // Sınır varsa kareyi sırası gelene kadar beklet: ekran kartı ve işlemci dinlenir, fansız Mac daha geç ısınıp kısılır.
 static void wait_for_turn(void) {
     static double turn;
-    int limit = fps_limit;
+    double limit = fps_limit;
+    // Kare üretirken oyun, ekran hızının yarısını geçmesin: fazlası gösterilemez, kareler düzensizleşir.
+    if (generate && (limit <= 0 || limit > refresh_rate() / 2)) limit = refresh_rate() / 2;
+    if (generate && queue_full) limit *= 0.98;
     if (limit <= 0) return;
     double now = CACurrentMediaTime();
     if (turn > now) {
@@ -412,15 +427,30 @@ static void wait_for_turn(void) {
     id<CAMetalDrawable> real;
     id<MTLTexture> small, large;
     id<MTLFXSpatialScaler> scaler;
+    KadehFrames *frames;  // kare üretirken: real yok, kareyi biz sonra gösteririz
+    int slot;
+    NSMutableArray *handlers;
 }
 @end
 
+static Class drawable_class;  // Apple'ın kendi kare sınıfı
+
 @implementation KadehDrawable
-@dynamic layer, presentedTime, drawableID;  // asıl kareye iletilir
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)name { return [(NSObject *)real methodSignatureForSelector:name]; }
+@dynamic presentedTime, drawableID;  // asıl kareye iletilir
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)name { return [drawable_class instanceMethodSignatureForSelector:name]; }
+- (BOOL)respondsToSelector:(SEL)name { return [drawable_class instancesRespondToSelector:name]; }
+- (CAMetalLayer *)layer { return frames ? frames->layer : real.layer; }
+- (void)addPresentedHandler:(MTLDrawablePresentedHandler)handler {
+    if (!frames) return [real addPresentedHandler:handler];
+    if (!handlers) handlers = [NSMutableArray new];
+    [handlers addObject:[[handler copy] autorelease]];
+}
 - (void)forwardInvocation:(NSInvocation *)call { [call invokeWithTarget:real]; }
 - (id<MTLTexture>)texture { return small; }
 - (void)dealloc {
+    if (slot >= 0) [frames freeSlot:slot];  // gösterilmeden bırakıldı
+    [frames release];
+    [handlers release];
     [real release];
     [small release];
     [large release];
@@ -490,26 +520,47 @@ static id scaled_drawable(CAMetalLayer *layer, SEL name) {
     }
     CGFloat scale = layer.contentsScale;
     CGSize game = up.game, window = {round(layer.bounds.size.width * scale), round(layer.bounds.size.height * scale)};
-    BOOL wanted = upscale > 0 && game.width >= 320 && window.width > game.width * 1.05 && window.height > game.height * 1.05 &&
-                  prepare_scaler(layer.device, game, window, layer.pixelFormat);
+    BOOL smaller = game.width >= 320 && window.width > game.width * 1.05 && window.height > game.height * 1.05;
+    KadehFrames *maker = current_frames(layer, game, upscale > 0 && smaller ? window : game, generate && drawable_class);
+    BOOL wanted = upscale > 0 && smaller && (maker || prepare_scaler(layer.device, game, window, layer.pixelFormat));
     CGSize target = wanted ? window : game;
-    if (wanted && layer.framebufferOnly) layer.framebufferOnly = NO;
+    if ((wanted || maker) && layer.framebufferOnly) layer.framebufferOnly = NO;
     if (!CGSizeEqualToSize(get_size(layer, name), target)) set_size(layer, name, target);
     up.active = wanted;
-    if (!wanted) return nil;
+    if (maker) {
+        int slot = [maker takeSlot];
+        if (slot >= 0) {
+            KadehDrawable *proxy = [KadehDrawable alloc];
+            proxy->frames = [maker retain];
+            proxy->slot = slot;
+            proxy->small = [maker->slots[slot] retain];
+            return [proxy autorelease];
+        }
+    }
+    if (!wanted || !up.scaler) return nil;
     id<CAMetalDrawable> real = next_drawable(layer, name);
     if (!real || real.texture.width != up.large.width || real.texture.height != up.large.height) return real;
     KadehDrawable *proxy = [KadehDrawable alloc];
     proxy->real = [real retain];
+    proxy->slot = -1;
     proxy->small = [up.small[up.turn++ % 3] retain];
     proxy->large = [up.large retain];
     proxy->scaler = [up.scaler retain];
     return [proxy autorelease];
 }
 
+// Gösterilecek asıl kare; nil ise gösterme işini biz üstlendik.
 static id present_with(id<MTLCommandBuffer> commands, id drawable) {
     if (object_getClass(drawable) != [KadehDrawable class]) return drawable;
     KadehDrawable *proxy = drawable;
+    if (proxy->frames) {
+        [proxy->frames submit:proxy->slot commands:commands];
+        proxy->slot = -1;
+        [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+            for (MTLDrawablePresentedHandler handler in proxy->handlers) handler((id)proxy);
+        }];
+        return nil;
+    }
     proxy->scaler.colorTexture = proxy->small;
     proxy->scaler.outputTexture = proxy->large;
     [proxy->scaler encodeToCommandBuffer:commands];
@@ -524,10 +575,10 @@ static void (*present_plain)(id, SEL, id);
 static void (*present_options)(id, SEL, id, id);
 static void (*present_time)(id, SEL, id, CFTimeInterval);
 static void (*present_after)(id, SEL, id, CFTimeInterval);
-static void my_present_plain(id c, SEL n, id d) { present_plain(c, n, present_with(c, d)); }
-static void my_present_options(id c, SEL n, id d, id o) { present_options(c, n, present_with(c, d), o); }
-static void my_present_time(id c, SEL n, id d, CFTimeInterval t) { present_time(c, n, present_with(c, d), t); }
-static void my_present_after(id c, SEL n, id d, CFTimeInterval t) { present_after(c, n, present_with(c, d), t); }
+static void my_present_plain(id c, SEL n, id d) { if ((d = present_with(c, d))) present_plain(c, n, d); }
+static void my_present_options(id c, SEL n, id d, id o) { if ((d = present_with(c, d))) present_options(c, n, d, o); }
+static void my_present_time(id c, SEL n, id d, CFTimeInterval t) { if ((d = present_with(c, d))) present_time(c, n, d, t); }
+static void my_present_after(id c, SEL n, id d, CFTimeInterval t) { if ((d = present_with(c, d))) present_after(c, n, d, t); }
 
 static void replace(Class class, SEL name, void *with, void *old) {
     Method method = class_getInstanceMethod(class, name);
@@ -551,8 +602,9 @@ static void hook_present(id<MTLDevice> device) {
 
 static id counted_drawable(CAMetalLayer *layer, SEL name) {
     wait_for_turn();
-    if (upscale > 0) hook_present(layer.device);
+    if (upscale > 0 || generate) hook_present(layer.device);
     id drawable = scaled_drawable(layer, name) ?: next_drawable(layer, name);
+    if (!drawable_class && drawable) drawable_class = object_getClass(drawable);
     double now = CACurrentMediaTime();
     pthread_mutex_lock(&frames_lock);
     if (frames_seen.last) frames_seen.times[frames_seen.count++ % 1000] = now - frames_seen.last;
@@ -728,9 +780,7 @@ static void show_status(CAMetalLayer *layer) {
     static CALayer *box;
     static CAMetalLayer *game;  // box onun içinde yaşadığı sürece geçerli
     if (!box) {
-        Dl_info self;
-        BOOL apple = dladdr((void *)show_status, &self) && strstr(self.dli_fname, "kadeh-kopru");
-        NSString *name = apple ? @"D3DMetal" : @"DXMT";
+        NSString *name = is_d3dmetal() ? @"D3DMetal" : @"DXMT";
         NSFont *font = [[NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium] retain];
         box = [CALayer new];
         box.backgroundColor = [NSColor colorWithWhite:0 alpha:0.7].CGColor;
@@ -763,10 +813,14 @@ static void show_status(CAMetalLayer *layer) {
                     return;
                 }
                 double fps, low;
+                static double since;
+                double made = 0, now = CACurrentMediaTime();
+                if (since) made = atomic_exchange(&frames_shown, 0) / (now - since);
+                since = now;
                 NSMutableData *recent = [NSMutableData dataWithLength:kGraphFrames * sizeof(double)];
                 int count = read_fps(&fps, &low, recent.mutableBytes);
                 NSMutableArray *rows = [NSMutableArray arrayWithArray:
-                    @[@[@"FPS", [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
+                    @[@[@"FPS", made > 0 ? [NSString stringWithFormat:@"%.0f>%.0f", fps, made] : [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
                       @[@"CPU", cpu_use()], @[@"GPU", gpu_use()], @[@"RAM", ram_use()], @[@"Isı", temperature()]]];
                 NSMutableString *line = [NSMutableString stringWithString:name];
                 for (NSArray *row in rows) [line appendFormat:@" | %@ %@", row[0], row[1]];
@@ -774,7 +828,7 @@ static void show_status(CAMetalLayer *layer) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!box.superlayer) return;
                     NSUInteger columns = mode >= 3 ? 26 : 16;
-                    NSString *title = [NSString stringWithFormat:@"%.0f FPS", fps];
+                    NSString *title = [NSString stringWithFormat:made > 0 ? @"%.0f FPS (oyun %.0f)" : @"%.0f FPS", made > 0 ? made : fps, fps];
                     if (mode >= 2) {
                         if (mode >= 3) add_details(rows, game, fps, recent.bytes, count);
                         NSMutableString *all = [NSMutableString stringWithString:
