@@ -50,8 +50,10 @@ public final class BottleStore {
     /// Steam arayüzü art arda çöktüyse o bottle. Kullanıcıya onarma önerilir.
     public var steamTrouble: String?
 
-    /// Oyunlarda fps göstergesi. DXMT veya D3DMetal ile çizen programlarda çıkar; sonraki açılışta geçerli olur.
-    @ObservationIgnored public var showsFPS = false
+    /// Oyunun köşesindeki gösterge ve fps sınırı (0: yok). DXMT veya D3DMetal ile çizen programlarda, açıkken de geçerli olur.
+    @ObservationIgnored public var overlay = Overlay.off { didSet { saveGameSettings() } }
+    @ObservationIgnored public var fpsLimit = 0 { didSet { saveGameSettings() } }
+    private func saveGameSettings() { wine.writeGameSettings(overlay: overlay, fpsLimit: fpsLimit) }
 
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
@@ -171,9 +173,10 @@ public final class BottleStore {
         busy.insert(bottle.name)
         runs.insert(run, at: 0)
         trimRuns(of: bottle.name)
+        saveGameSettings()
         do {
             run.process = try wine.start(
-                wine.loader(for: graphics), command, prefix: bottle.url, log: log, directory: directory, verbose: verbose, fps: showsFPS
+                wine.loader(for: graphics), command, prefix: bottle.url, log: log, directory: directory, verbose: verbose
             ) { [weak self] code, reason in
                 Task { @MainActor in await self?.finished(run, in: bottle, code: code, reason: reason) }
             }

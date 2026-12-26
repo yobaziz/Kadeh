@@ -16,8 +16,11 @@
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <objc/runtime.h>
 #include <pthread.h>
+#include <sys/resource.h>
+#include <sys/sysctl.h>
 
 typedef struct { int x, y; } Point32;
 typedef struct { int left, top, right, bottom; } Rect32;
@@ -361,24 +364,43 @@ static void *create_metal_view(void *hwnd, id<MTLDevice> device) {
     return view;
 }
 
-// KADEH_FPS: göstergeyi aç. Steam'in menülerinde çıkmasın diye onun süreçleri atlanır.
-static BOOL shows_fps;
-__attribute__((constructor)) static void check_fps_setting(void) {
-    if (!getenv("KADEH_FPS")) return;
-    for (NSString *arg in NSProcessInfo.processInfo.arguments) {
-        NSString *name = [arg componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\/"]].lastObject;
-        if ([name.lowercaseString hasPrefix:@"steam"]) return;
-    }
-    shows_fps = YES;
-}
-
 // Kendi göstergemiz: FPS ve bütün Mac'in durumu tek kutuda. Okunamayan değer "-" görünür.
 // Apple'ın hazır göstergesine (MTL_HUD_ENABLED) satır eklenemiyor: satırlar kayboluyor, D3DMetal'de hiç çıkmıyor.
 static struct { double times[1000]; int count, fresh; double last, since; } frames_seen;
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
+// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok>". Saniyede bir okunur, oyun açıkken de değişir.
+static const char *settings_file;
+static _Atomic int overlay, fps_limit;
+
+static void read_settings(void) {
+    int shown, limit;
+    FILE *file = fopen(settings_file, "r");
+    if (!file) return;
+    if (fscanf(file, "%d %d", &shown, &limit) == 2) {
+        overlay = shown;
+        fps_limit = limit;
+    }
+    fclose(file);
+}
+
+// Sınır varsa kareyi sırası gelene kadar beklet: ekran kartı ve işlemci dinlenir, fansız Mac daha geç ısınıp kısılır.
+static void wait_for_turn(void) {
+    static double turn;
+    int limit = fps_limit;
+    if (limit <= 0) return;
+    double now = CACurrentMediaTime();
+    if (turn > now) {
+        mach_timebase_info_data_t base;
+        mach_timebase_info(&base);
+        mach_wait_until(mach_absolute_time() + (uint64_t)(MIN(turn - now, 0.2) * 1e9 * base.denom / base.numer));
+    }
+    turn = MAX(turn, now) + 1.0 / limit;
+}
+
 static id counted_drawable(CAMetalLayer *layer, SEL name) {
+    wait_for_turn();
     id drawable = next_drawable(layer, name);
     double now = CACurrentMediaTime();
     pthread_mutex_lock(&frames_lock);
@@ -389,13 +411,28 @@ static id counted_drawable(CAMetalLayer *layer, SEL name) {
     return drawable;
 }
 
+// Yalnızca oyunlarda: Steam'in kendi programları (adı "steam" ile başlayanlar) atlanır.
+__attribute__((constructor)) static void start_in_games(void) {
+    if (!(settings_file = getenv("KADEH_AYAR"))) return;
+    for (NSString *arg in NSProcessInfo.processInfo.arguments) {
+        NSString *name = [arg componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\/"]].lastObject;
+        if ([name.lowercaseString hasPrefix:@"steam"]) { settings_file = NULL; return; }
+    }
+    read_settings();
+    Method method = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
+    next_drawable = (void *)method_getImplementation(method);
+    method_setImplementation(method, (IMP)counted_drawable);
+}
+
 static int longer_first(const void *a, const void *b) {
     double x = *(const double *)a, y = *(const double *)b;
     return (x < y) - (x > y);
 }
 
-// fps: son saniye. low: son 1000 karenin en yavaş %1'i ("%1 düşük"); takılmayı gösterir.
-static void read_fps(double *fps, double *low) {
+enum { kGraphFrames = 150 };
+
+// fps: son saniye. low: son 1000 karenin en yavaş %1'i ("%1 düşük"); takılmayı gösterir. recent: grafik için son kareler.
+static int read_fps(double *fps, double *low, double *recent) {
     static double sorted[1000];
     double now = CACurrentMediaTime();
     pthread_mutex_lock(&frames_lock);
@@ -404,12 +441,15 @@ static void read_fps(double *fps, double *low) {
     frames_seen.since = now;
     int count = MIN(frames_seen.count, 1000);
     memcpy(sorted, frames_seen.times, count * sizeof(double));
+    int shown = MIN(count, kGraphFrames);
+    for (int i = 0; i < shown; i++) recent[i] = frames_seen.times[(frames_seen.count - shown + i) % 1000];
     pthread_mutex_unlock(&frames_lock);
     qsort(sorted, count, sizeof(double), longer_first);
     int worst = MAX(count / 100, 1);
     double sum = 0;
     for (int i = 0; i < worst && i < count; i++) sum += sorted[i];
     *low = sum > 0 ? worst / sum : 0;
+    return shown;
 }
 
 static NSString *cpu_use(void) {
@@ -484,55 +524,144 @@ static NSString *temperature(void) {
     return count ? [NSString stringWithFormat:@"%.0f°C", sum / count] : @"-";
 }
 
-// Oyunun katmanının sol üst köşesine koyar. Pencere yenilenirse aynı kutu yeni katmana taşınır.
-static void show_status(CALayer *layer) {
-    static CATextLayer *box;
+// Yalnızca detaylı gösterge: oyunun kendi payı.
+static void add_details(NSMutableArray *rows, CAMetalLayer *layer, double fps, const double *recent, int count) {
+    double longest = 0, gb = 1 << 30;
+    for (int i = 0; i < count; i++) longest = MAX(longest, recent[i]);
+    [rows addObject:@[@"Kare süresi", fps > 0 ? [NSString stringWithFormat:@"%.1f ms", 1000 / fps] : @"-"]];
+    [rows addObject:@[@"En uzun kare", [NSString stringWithFormat:@"%.0f ms", longest * 1000]]];
+
+    static double last_cpu, last_time;
+    struct rusage used;
+    getrusage(RUSAGE_SELF, &used);
+    double cpu = used.ru_utime.tv_sec + used.ru_stime.tv_sec + (used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6;
+    double now = CACurrentMediaTime();
+    if (last_time) [rows addObject:@[@"Oyun CPU", [NSString stringWithFormat:@"%.1f çekirdek", (cpu - last_cpu) / (now - last_time)]]];
+    last_cpu = cpu;
+    last_time = now;
+
+    task_vm_info_data_t vm;
+    mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
+    if (!task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &size))
+        [rows addObject:@[@"Oyun RAM", [NSString stringWithFormat:@"%.1f GB", vm.phys_footprint / gb]]];
+    [rows addObject:@[@"Oyun GPU belleği", [NSString stringWithFormat:@"%.1f GB", layer.device.currentAllocatedSize / gb]]];
+    struct xsw_usage swap;
+    size_t length = sizeof(swap);
+    if (!sysctlbyname("vm.swapusage", &swap, &length, NULL, 0))
+        [rows addObject:@[@"Diske taşan RAM", [NSString stringWithFormat:@"%.1f GB", swap.xsu_used / gb]]];
+    [rows addObject:@[@"Çözünürlük", [NSString stringWithFormat:@"%.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height]]];
+    [rows addObject:@[@"FPS sınırı", fps_limit > 0 ? [NSString stringWithFormat:@"%d", fps_limit] : @"yok"]];
+}
+
+// Son karelerin süresi: çizgi yukarı fırlarsa takılma. Tavan 50 ms, kesik çizgiler 60 ve 30 fps.
+static CGPathRef frame_graph(const double *recent, int count, CGFloat width, CGFloat height) {
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (int i = 0; i < count; i++) {
+        CGFloat x = width * i / (kGraphFrames - 1), y = height * (1 - MIN(recent[i] / 0.05, 1));
+        if (i) CGPathAddLineToPoint(path, NULL, x, y);
+        else CGPathMoveToPoint(path, NULL, x, y);
+    }
+    return (CGPathRef)[(id)path autorelease];
+}
+
+// Oyunun katmanının sağ üst köşesine koyar. Pencere yenilenirse aynı kutu yeni katmana taşınır.
+static void show_status(CAMetalLayer *layer) {
+    static CALayer *box;
+    static CAMetalLayer *game;  // box onun içinde yaşadığı sürece geçerli
     if (!box) {
         Dl_info self;
         BOOL apple = dladdr((void *)show_status, &self) && strstr(self.dli_fname, "kadeh-kopru");
         NSString *name = apple ? @"D3DMetal" : @"DXMT";
-        Method method = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
-        next_drawable = (void *)method_setImplementation(method, (IMP)counted_drawable);
         NSFont *font = [[NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium] retain];
-        box = [CATextLayer new];
-        box.font = font;
-        box.fontSize = font.pointSize;
-        box.foregroundColor = NSColor.whiteColor.CGColor;
+        box = [CALayer new];
         box.backgroundColor = [NSColor colorWithWhite:0 alpha:0.7].CGColor;
         box.cornerRadius = 5;
-        box.alignmentMode = kCAAlignmentCenter;
         box.zPosition = 1000;
+        box.hidden = YES;
+        CATextLayer *label = [CATextLayer new];
+        label.font = font;
+        label.fontSize = font.pointSize;
+        label.foregroundColor = NSColor.whiteColor.CGColor;
+        [box addSublayer:label];
+        CAShapeLayer *graph = [CAShapeLayer new], *guides = [CAShapeLayer new];
+        graph.fillColor = guides.fillColor = NULL;
+        graph.strokeColor = NSColor.systemGreenColor.CGColor;
+        guides.strokeColor = [NSColor colorWithWhite:1 alpha:0.35].CGColor;
+        guides.lineDashPattern = @[@3, @3];
+        graph.lineWidth = guides.lineWidth = 1;
+        [box addSublayer:guides];
+        [box addSublayer:graph];
+
         dispatch_queue_t queue = dispatch_queue_create("kadeh.gosterge", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
         dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 10);
         dispatch_source_set_event_handler(timer, ^{
             @autoreleasepool {
-                double fps, low;
-                read_fps(&fps, &low);
-                NSArray *rows = @[@[@"FPS", [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
-                                  @[@"CPU", cpu_use()], @[@"GPU", gpu_use()], @[@"RAM", ram_use()], @[@"Isı", temperature()]];
-                NSMutableString *text = [NSMutableString stringWithString:name], *line = [NSMutableString stringWithString:name];
-                for (NSArray *row in rows) {
-                    NSString *value = row[1];
-                    [text appendFormat:@"\n%@%@", [row[0] stringByPaddingToLength:MAX(16 - value.length, 1) withString:@" " startingAtIndex:0], value];
-                    [line appendFormat:@" | %@ %@", row[0], value];
+                read_settings();
+                int mode = overlay;
+                if (mode <= 0) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ box.hidden = YES; });
+                    return;
                 }
+                double fps, low;
+                NSMutableData *recent = [NSMutableData dataWithLength:kGraphFrames * sizeof(double)];
+                int count = read_fps(&fps, &low, recent.mutableBytes);
+                NSMutableArray *rows = [NSMutableArray arrayWithArray:
+                    @[@[@"FPS", [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
+                      @[@"CPU", cpu_use()], @[@"GPU", gpu_use()], @[@"RAM", ram_use()], @[@"Isı", temperature()]]];
+                NSMutableString *line = [NSMutableString stringWithString:name];
+                for (NSArray *row in rows) [line appendFormat:@" | %@ %@", row[0], row[1]];
                 fprintf(stderr, "info:  gosterge: %s\n", line.UTF8String);  // sonradan kıyaslamak için
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    NSSize size = [text sizeWithAttributes:@{NSFontAttributeName: font}];
-                    CALayer *parent = box.superlayer;
-                    CGFloat height = ceil(size.height) + 6;
+                    if (!box.superlayer) return;
+                    NSUInteger columns = mode >= 3 ? 26 : 16;
+                    NSString *title = [NSString stringWithFormat:@"%.0f FPS", fps];
+                    if (mode >= 2) {
+                        if (mode >= 3) add_details(rows, game, fps, recent.bytes, count);
+                        NSMutableString *all = [NSMutableString stringWithString:
+                            [name stringByPaddingToLength:name.length + (columns - name.length) / 2 withString:@" " startingAtIndex:0]];
+                        [all insertString:[@"" stringByPaddingToLength:columns - all.length withString:@" " startingAtIndex:0] atIndex:0];
+                        for (NSArray *row in rows) {
+                            NSString *key = row[0], *value = row[1];
+                            NSUInteger room = MAX((NSInteger)(columns - value.length), (NSInteger)key.length + 1);
+                            [all appendFormat:@"\n%@%@", [key stringByPaddingToLength:room withString:@" " startingAtIndex:0], value];
+                        }
+                        title = all;
+                    }
+                    NSSize size = [title sizeWithAttributes:@{NSFontAttributeName: font}];
+                    CGFloat width = ceil(size.width), height = ceil(size.height), graphHeight = mode >= 3 ? 50 : 0;
+                    CGFloat total = height + 6 + (graphHeight ? graphHeight + 8 : 0);
                     [CATransaction begin];
                     [CATransaction setDisableActions:YES];
-                    box.string = text;
-                    box.contentsScale = parent.contentsScale;
-                    box.frame = CGRectMake(10, parent.contentsAreFlipped ? 10 : parent.bounds.size.height - 10 - height, ceil(size.width) + 16, height);
+                    box.hidden = NO;
+                    // Kutunun içi her zaman yukarıdan aşağı ölçülür.
+                    BOOL down = game.contentsAreFlipped;
+                    box.geometryFlipped = !down;
+                    box.frame = CGRectMake(game.bounds.size.width - width - 26, down ? 10 : game.bounds.size.height - 10 - total, width + 16, total);
+                    label.string = title;
+                    label.contentsScale = game.contentsScale;
+                    label.frame = CGRectMake(8, 2, width + 2, height + 2);
+                    graph.hidden = guides.hidden = !graphHeight;
+                    if (graphHeight) {
+                        graph.frame = guides.frame = CGRectMake(8, height + 6, width, graphHeight);
+                        graph.contentsScale = game.contentsScale;
+                        graph.path = frame_graph(recent.bytes, count, width, graphHeight);
+                        CGMutablePathRef lines = CGPathCreateMutable();
+                        for (int target = 30; target <= 60; target += 30) {
+                            CGFloat y = graphHeight * (1 - 1.0 / target / 0.05);
+                            CGPathMoveToPoint(lines, NULL, 0, y);
+                            CGPathAddLineToPoint(lines, NULL, width, y);
+                        }
+                        guides.path = lines;
+                        CGPathRelease(lines);
+                    }
                     [CATransaction commit];
                 });
             }
         });
         dispatch_resume(timer);
     }
+    game = layer;
     if (box.superlayer != layer) [layer addSublayer:box];
 }
 
@@ -541,7 +670,7 @@ static void *get_metal_layer(NSView *view) {
     __block CALayer *layer = nil;
     on_main(^{
         layer = view.layer;
-        if (shows_fps && [layer isKindOfClass:[CAMetalLayer class]]) show_status(layer);
+        if (settings_file && [layer isKindOfClass:[CAMetalLayer class]]) show_status((CAMetalLayer *)layer);
     });
     return layer;
 }

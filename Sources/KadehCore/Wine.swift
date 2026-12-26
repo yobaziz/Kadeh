@@ -11,6 +11,13 @@ public enum Graphics: String, CaseIterable, Sendable {
 }
 
 /// Uygulamanın kullandığı klasörler.
+/// Oyunun köşesindeki gösterge ne kadar ayrıntılı olsun? Sayılar köprüyle ortaktır (tools/kopru).
+public enum Overlay: Int, CaseIterable, Sendable {
+    case off, simple, medium, detailed
+
+    public var name: String { ["Kapalı", "Sade", "Orta", "Detaylı"][rawValue] }
+}
+
 public struct Paths: Sendable {
     public let wine: URL
     /// DXMT'li ikinci Wine kopyası (scripts/setup-dxmt.sh hazırlar).
@@ -55,7 +62,14 @@ struct Wine: Sendable {
     }
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
-    func environment(prefix: URL, verbose: Bool, fps: Bool = false) -> [String: String] {
+    private var gameSettings: URL { paths.bottles.appending(path: ".oyun-ayari") }
+
+    func writeGameSettings(overlay: Overlay, fpsLimit: Int) {
+        try? FileManager.default.createDirectory(at: paths.bottles, withIntermediateDirectories: true)
+        try? Data("\(overlay.rawValue) \(fpsLimit)\n".utf8).write(to: gameSettings, options: .atomic)
+    }
+
+    func environment(prefix: URL, verbose: Bool) -> [String: String] {
         // Bütün ortamı devretmek yerine yalnızca gerekenleri veriyoruz: her açılış aynı davransın.
         let inherited = ProcessInfo.processInfo.environment
         var env = [String: String]()
@@ -67,8 +81,8 @@ struct Wine: Sendable {
         // Hatalar her zaman görünür. "fixme" satırları çok ve yavaşlatıcı; yalnızca ayrıntılı logda açık.
         env["WINEDEBUG"] = verbose ? "" : "fixme-all"
         env["MVK_CONFIG_LOG_LEVEL"] = verbose ? "3" : "1"
-        // Köprü okur: oyun penceresinde Metal'in fps göstergesini açar.
-        if fps { env["KADEH_FPS"] = "1" }
+        // Köprü bu dosyayı oyun açıkken de okur: gösterge ve fps sınırı.
+        env["KADEH_AYAR"] = gameSettings.path
         // Mac'e kendiliğinden kısayol eklemesin.
         env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
         return env
@@ -114,7 +128,7 @@ struct Wine: Sendable {
     /// Süreci başlatır. Çıktı doğrudan log dosyasına gider; uygulama kapansa da Wine etkilenmez.
     func start(
         _ executable: URL, _ arguments: [String], prefix: URL, log: URL?,
-        directory: URL? = nil, verbose: Bool = false, fps: Bool = false,
+        directory: URL? = nil, verbose: Bool = false,
         onExit: @escaping @Sendable (Int32, Process.TerminationReason) -> Void
     ) throws -> Process {
         let output: FileHandle
@@ -128,7 +142,7 @@ struct Wine: Sendable {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.environment = environment(prefix: prefix, verbose: verbose, fps: fps)
+        process.environment = environment(prefix: prefix, verbose: verbose)
         process.currentDirectoryURL = directory ?? prefix
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output

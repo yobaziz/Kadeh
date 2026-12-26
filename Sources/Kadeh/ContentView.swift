@@ -47,7 +47,7 @@ struct ContentView: View {
                                        description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
             }
         }
-        .frame(minWidth: 1130, minHeight: 400)
+        .frame(minWidth: 920, minHeight: 400)
         .alert("Yeni bottle", isPresented: $askingName) {
             TextField("İsim", text: $newName)
             Button("Oluştur") { create(newName) }
@@ -99,7 +99,8 @@ private struct BottleView: View {
     let bottle: Bottle
     @Binding var error: String?
     @AppStorage("ayrintiliLog") private var verbose = false
-    @AppStorage("fpsGostergesi") private var showsFPS = false
+    @AppStorage("gosterge") private var overlay = UserDefaults.standard.bool(forKey: "fpsGostergesi") ? Overlay.medium.rawValue : 0
+    @AppStorage("fpsSiniri") private var fpsLimit = 0
     @State private var shown: Run.ID?
     @State private var stopping = false
     @State private var openingSteam = false
@@ -137,6 +138,10 @@ private struct BottleView: View {
                 }
                 .disabled(stopping || !store.busy.contains(bottle.name))
                 Spacer()
+                Toggle("Ayrıntılı log", isOn: $verbose)
+                    .help("Sorun ararken aç. Programları yavaşlatabilir; sonraki çalıştırmada geçerli olur.")
+            }
+            HStack {
                 Text("Çevirmen")
                 Picker("Çevirmen", selection: .init(get: { bottle.graphics }, set: setGraphics)) {
                     ForEach(Graphics.allCases, id: \.self) { Text($0.rawValue) }
@@ -144,12 +149,25 @@ private struct BottleView: View {
                 .labelsHidden()
                 .frame(width: 110)
                 .disabled(store.busy.contains(bottle.name))
-                .help("Oyunların DirectX çizimlerini Mac'in ekran kartına çevirir. DXMT açık kaynak, D3DMetal Apple'ın. Biri bir oyunda sorun çıkarırsa ötekini dene. Değiştirmek için önce programları kapat.")
-                Toggle("FPS", isOn: $showsFPS)
-                    .onChange(of: showsFPS, initial: true) { store.showsFPS = showsFPS }
-                    .help("Oyunun sol üst köşesinde kare hızını ve Mac'in CPU, GPU, RAM, sıcaklık durumunu gösterir. DXMT veya D3DMetal ile çalışan oyunlarda, sonraki açılışta geçerli olur. Steam açıksa kapatıp aç.")
-                Toggle("Ayrıntılı log", isOn: $verbose)
-                    .help("Sorun ararken aç. Programları yavaşlatabilir; sonraki çalıştırmada geçerli olur.")
+                .help("Oyunların DirectX çizimlerini Mac'in ekran kartına çevirir. D3DMetal Apple'ın ve çoğu oyunda daha hızlı, DXMT açık kaynak. Biri bir oyunda sorun çıkarırsa ötekini dene. Değiştirmek için önce programları kapat.")
+                Text("FPS sınırı").padding(.leading)
+                Picker("FPS sınırı", selection: $fpsLimit) {
+                    Text("Yok").tag(0)
+                    ForEach([30, 45, 60], id: \.self) { Text("\($0)").tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 80)
+                .onChange(of: fpsLimit, initial: true) { store.fpsLimit = fpsLimit }
+                .help("Oyun bu hızı geçmez. Mac daha az ısınır, ısınınca gelen yavaşlama gecikir. Oyun açıkken de değişir.")
+                Text("Gösterge").padding(.leading)
+                Picker("Gösterge", selection: $overlay) {
+                    ForEach(Overlay.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
+                }
+                .labelsHidden()
+                .frame(width: 100)
+                .onChange(of: overlay, initial: true) { store.overlay = Overlay(rawValue: overlay) ?? .off }
+                .help("Oyunun sağ üst köşesinde bilgi gösterir. Sade: yalnızca fps. Orta: Mac'in durumu da. Detaylı: oyunun payı ve kare süresi grafiği de. Oyun açıkken de değişir.")
+                Spacer()
             }
             if let run {
                 HStack {

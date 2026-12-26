@@ -133,7 +133,7 @@ func dxmtSwitch() async throws {
     let steamLike = root.appending(path: "steamwebhelper.exe")
     try FileManager.default.copyItem(at: triangle(64), to: steamLike)
     for (on, program) in [(true, triangle(64)), (false, triangle(64)), (true, steamLike)] {
-        store.showsFPS = on
+        store.overlay = on ? .detailed : .off
         let run = try store.launch([program.path, "300"], title: "fps", in: bottle)
         #expect(try await waitUntil { !run.isRunning })
         #expect(run.state == .exited(0))
@@ -142,7 +142,21 @@ func dxmtSwitch() async throws {
         let status = /gosterge: DXMT \| FPS \d+ \| En düşük \d+ \| CPU %\d+ \| GPU %\d+ \| RAM \d+\.\d\/\d+ GB \| Isı \d+°C/
         #expect(run.text.contains(status) == (on && program != steamLike), "\(run.text)")
     }
-    store.showsFPS = false
+    store.overlay = .off
+
+    // FPS sınırı oyun açıkken de değişmeli: 300 kare sınırsız en çok 5, saniyede 30 ile 10 saniye sürer
+    store.fpsLimit = 30
+    let limited = try store.launch([triangle(64).path, "300"], title: "sınır", in: bottle)
+    #expect(try await waitUntil { !limited.isRunning })
+    let slow = try #require(limited.text.firstMatch(of: /300 kare, (\d+) ms: TAMAM/).flatMap { Int($0.1) })
+    #expect((9_500...11_500).contains(slow), "\(slow)")
+    let freed = try store.launch([triangle(64).path, "300"], title: "sınır kalktı", in: bottle)
+    #expect(try await waitUntil { freed.text.contains("cizim alani") })
+    try await Task.sleep(for: .seconds(2))
+    store.fpsLimit = 0
+    #expect(try await waitUntil { !freed.isRunning })
+    let fast = try #require(freed.text.firstMatch(of: /300 kare, (\d+) ms: TAMAM/).flatMap { Int($0.1) })
+    #expect(fast < 8_500, "\(fast)")
 
     // Steam gibi çizen pencere (sahibi başka süreç) öndeyken tam hızda, önünde oyun varken yavaş olmalı
     let menu = try store.launch([triangle(64).path, "100000", "yabanci"], title: "menü", in: bottle)
@@ -202,7 +216,7 @@ func d3dMetal() async throws {
     try store.setGraphics(.d3dMetal, for: bottle)
     #expect(store.bottles.first?.graphics == .d3dMetal)
 
-    store.showsFPS = true
+    store.overlay = .medium
     for (bits, card) in [(64, "AMD Compatibility Mode"), (32, "Apple"), (64, "AMD Compatibility Mode")] {
         let run = try store.launch([triangle(bits).path, "300"], title: "üçgen", in: bottle)
         #expect(try await waitUntil { !run.isRunning })
