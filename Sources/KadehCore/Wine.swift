@@ -8,20 +8,22 @@ public enum Graphics: String, CaseIterable, Sendable {
     case dxmt = "DXMT"
     /// Apple'ın çevirmeni; 64 bit oyunlarda. Steam arayüzü ve 32 bit oyunlar yine DXMT'yi kullanır.
     case d3dMetal = "D3DMetal"
+
+    public var name: String { self == .off ? say("Kapalı", "Off") : rawValue }
 }
 
 /// Oyunun köşesindeki gösterge ne kadar ayrıntılı olsun? Sayılar köprüyle ortaktır (tools/kopru).
 public enum Overlay: Int, CaseIterable, Sendable {
     case off, simple, medium, detailed
 
-    public var name: String { ["Kapalı", "Sade", "Orta", "Detaylı"][rawValue] }
+    public var name: String { [say("Kapalı", "Off"), say("Sade", "Simple"), say("Orta", "Medium"), say("Detaylı", "Detailed")][rawValue] }
 }
 
 /// Oyun küçük çizer, MetalFX ekrana büyütür. Sayılar köprüyle ortaktır; oranlar tools/d3dmetal/kadeh.m içinde.
 public enum Upscaling: Int, CaseIterable, Sendable {
     case off, quality, balanced, performance
 
-    public var name: String { ["Kapalı", "Kalite", "Dengeli", "Performans"][rawValue] }
+    public var name: String { [say("Kapalı", "Off"), say("Kalite", "Quality"), say("Dengeli", "Balanced"), say("Performans", "Performance")][rawValue] }
 }
 
 /// Uygulamanın kullandığı klasörler.
@@ -67,13 +69,28 @@ struct Wine: Sendable {
         case .d3dMetal: paths.d3dMetalWine.appending(path: "bin/wine")
         }
     }
+    /// Uygulama güncellenince kendi parçalarımız da yenilensin. Açık oyunlar eski dosyayla sürer (dosya yer değiştirir, üstüne yazılmaz).
+    func updateOwnParts(from kit: URL) {
+        let unix = "lib/wine/x86_64-unix"
+        let parts = [(paths.dxmtWine, unix, "winemetal.so"), (paths.d3dMetalWine, unix, "winemetal.so"),
+                     (paths.d3dMetalWine, unix, "kadeh-kopru.so"), (paths.d3dMetalWine, unix, "kadeh.so"),
+                     (paths.d3dMetalWine, unix, "kadeh-kare"), (paths.d3dMetalWine, "lib/wine/x86_64-windows", "kadeh.dll")]
+        for (tree, folder, name) in parts {
+            let target = tree.appending(path: "\(folder)/\(name)"), new = target.appendingPathExtension("yeni")
+            guard let old = try? Data(contentsOf: target), let data = try? Data(contentsOf: kit.appending(path: name)), data != old else { continue }
+            try? data.write(to: new)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: new.path)
+            if rename(new.path, target.path) != 0 { try? FileManager.default.removeItem(at: new) }
+        }
+    }
+
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
     private var gameSettings: URL { paths.bottles.appending(path: ".oyun-ayari") }
 
     func writeGameSettings(overlay: Overlay, fpsLimit: Int, upscaling: Upscaling, generatesFrames: Bool) {
         try? FileManager.default.createDirectory(at: paths.bottles, withIntermediateDirectories: true)
-        try? Data("\(overlay.rawValue) \(fpsLimit) \(upscaling.rawValue) \(generatesFrames ? 1 : 0)\n".utf8).write(to: gameSettings, options: .atomic)
+        try? Data("\(overlay.rawValue) \(fpsLimit) \(upscaling.rawValue) \(generatesFrames ? 1 : 0) \(Language.isEnglish ? 1 : 0)\n".utf8).write(to: gameSettings, options: .atomic)
     }
 
     func environment(prefix: URL, verbose: Bool) -> [String: String] {

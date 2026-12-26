@@ -8,14 +8,15 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleDevelopmentRegion</key><string>tr</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>tr</string></array>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Açtığın bir oyun sesli sohbet için mikrofonu kullanmak istiyor.</string>
-<key>NSLocalNetworkUsageDescription</key><string>Steam ve oyunlar evindeki ağda başka cihazları arıyor. İzin vermezsen de internetten oynayabilirsin.</string>
-<key>NSRemovableVolumesUsageDescription</key><string>Açtığın bir Windows programı takılı diske bakmak istiyor.</string>
-<key>NSNetworkVolumesUsageDescription</key><string>Açtığın bir Windows programı ağdaki bir diske bakmak istiyor.</string>
-<key>NSDownloadsFolderUsageDescription</key><string>İndirilenler klasöründen seçtiğin Windows programını açmak için.</string>
-<key>NSDesktopFolderUsageDescription</key><string>Masaüstünden seçtiğin Windows programını açmak için.</string>
-<key>NSDocumentsFolderUsageDescription</key><string>Belgeler klasöründen seçtiğin Windows programını açmak için.</string>
+<key>NSMicrophoneUsageDescription</key><string>A game you opened wants to use the microphone for voice chat.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Steam and games look for other devices on your home network. You can still play online if you say no.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>A Windows program you opened wants to look at a connected disk.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>A Windows program you opened wants to look at a network disk.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>To open the Windows program you chose from Downloads.</string>
+<key>NSDesktopFolderUsageDescription</key><string>To open the Windows program you chose from the Desktop.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>To open the Windows program you chose from Documents.</string>
 </dict></plist>

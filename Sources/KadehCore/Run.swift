@@ -45,14 +45,14 @@ public final class Run: Identifiable {
 
     public var summary: String {
         switch state {
-        case .running: "Çalışıyor"
-        case .exited(0): "Kapandı (kod 0)"
-        case .exited(53): "Hata (kod 53): dosya bulunamadı veya açılamadı"
-        case .exited(let code): "Hata (kod \(code))"
-        case .crashed(let code): "Çöktü (kod \(code))"
-        case .stopped: "Durduruldu"
-        case .restarted: "Güncellendi ve yeniden başladı"
-        case .failed(let reason): "Başlatılamadı: \(reason)"
+        case .running: say("Çalışıyor", "Running")
+        case .exited(0): say("Kapandı (kod 0)", "Closed (code 0)")
+        case .exited(53): say("Hata (kod 53): dosya bulunamadı veya açılamadı", "Error (code 53): file not found or could not be opened")
+        case .exited(let code): say("Hata (kod \(code))", "Error (code \(code))")
+        case .crashed(let code): say("Çöktü (kod \(code))", "Crashed (code \(code))")
+        case .stopped: say("Durduruldu", "Stopped")
+        case .restarted: say("Güncellendi ve yeniden başladı", "Updated and restarted")
+        case .failed(let reason): say("Başlatılamadı: \(reason)", "Could not start: \(reason)")
         }
     }
 }

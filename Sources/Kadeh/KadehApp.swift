@@ -11,6 +11,7 @@ struct KadehApp: App {
             ContentView(store: delegate.store)
         }
         .defaultSize(width: 900, height: 600)
+        Settings { SettingsView() }
     }
 }
 
@@ -18,17 +19,21 @@ struct KadehApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = BottleStore()
 
+    func applicationWillFinishLaunching(_ notification: Notification) { Appearance.apply() }
+
+    func applicationWillTerminate(_ notification: Notification) { store.stopSetup() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let open = store.bottles.filter { store.busy.contains($0.name) }
         guard !open.isEmpty else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Windows programları hâlâ açık"
-        alert.informativeText = "Kapatırsan kaydedilmemiş işler kaybolabilir. Açık bırakırsan programlar Kadeh olmadan da çalışmaya devam eder."
-        alert.addButton(withTitle: "Açık Bırak ve Çık")
-        alert.addButton(withTitle: "Programları Kapat ve Çık")
-        alert.addButton(withTitle: "Vazgeç")
+        alert.messageText = say("Windows programları hâlâ açık", "Windows programs are still open")
+        alert.informativeText = say("Kapatırsan kaydedilmemiş işler kaybolabilir. Açık bırakırsan programlar Kadeh olmadan da çalışmaya devam eder.", "If you close them, unsaved work may be lost. If you leave them open, they keep running without Kadeh.")
+        alert.addButton(withTitle: say("Açık Bırak ve Çık", "Leave Open and Quit"))
+        alert.addButton(withTitle: say("Programları Kapat ve Çık", "Close Programs and Quit"))
+        alert.addButton(withTitle: say("Vazgeç", "Cancel"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             return .terminateNow

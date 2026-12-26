@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 URL=https://github.com/Gcenx/game-porting-toolkit/releases/download/Game-Porting-Toolkit-3.0-3/game-porting-toolkit-3.0-3.tar.xz
 SHA=d377683937340f914823dbb2e1252b329cbf834ff58907d0293db8cebf0e392e
-RUNTIME="$HOME/Library/Application Support/Kadeh/Runtime"
+RUNTIME="${KADEH_RUNTIME:-$HOME/Library/Application Support/Kadeh/Runtime}"
 TARGET="${KADEH_HEDEF:-$RUNTIME/wine-d3dmetal}"
 BASE="$RUNTIME/wine-dxmt"
 [ -x "$BASE/bin/wine" ] || { echo "Önce scripts/setup-dxmt.sh çalıştır."; exit 1; }
@@ -41,17 +41,15 @@ for name in d3d10 d3d11 d3d12 dxgi atidxx64; do
         "$GPTK/wine/x86_64-windows/$name.dll" > "$LIB/x86_64-windows/$name.dll"
     ln -sf ../../external/libd3dshared.dylib "$LIB/x86_64-unix/$name.so"
 done
-cp tools/d3dmetal/kadeh.dll "$LIB/x86_64-windows/kadeh.dll"
+READY=hazir
+[ -d "$READY" ] || { READY="$TMP/hazir"; scripts/derle-kopru.sh "$LIB/x86_64-unix/winemetal-dxmt.so" "$READY"; }
+cp "$READY/kadeh.dll" "$LIB/x86_64-windows/"
+cp "$READY"/{kadeh.so,kadeh-kopru.so,kadeh-kare} "$LIB/x86_64-unix/"
+# Uygulama internetten indiyse parçaları da öyle işaretlidir; işaret kalırsa macOS engeller.
+xattr -d com.apple.quarantine "$LIB/x86_64-windows/kadeh.dll" "$LIB/x86_64-unix"/{kadeh.so,kadeh-kopru.so,kadeh-kare} 2>/dev/null || true
 
 perl tools/d3dmetal/yama.pl "$LIB"
 codesign --force --sign - "$LIB/x86_64-unix/ntdll.so" 2>/dev/null
-CLANG=(clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -Wall -Wno-deprecated-declarations -fvisibility=hidden -dynamiclib)
-"${CLANG[@]}" -install_name @rpath/kadeh.so -o "$LIB/x86_64-unix/kadeh.so" tools/d3dmetal/kadeh.m
-"${CLANG[@]}" -install_name @rpath/kadeh-kopru.so -framework Cocoa -framework IOKit -framework IOSurface -framework Metal -framework MetalFX -framework QuartzCore \
-    -o "$LIB/x86_64-unix/kadeh-kopru.so" tools/kopru/kopru.m
-# Kare üreten yardımcı Rosetta altında çalışmaz: arm64 ve ayrı program (macOS 26+). Eskilerde kare üretme kapalı kalır.
-clang -arch arm64 -mmacosx-version-min=26.0 -O2 -Wall -fobjc-arc -framework Foundation -framework CoreMedia -framework CoreVideo \
-    -framework IOSurface -framework VideoToolbox -o "$LIB/x86_64-unix/kadeh-kare" tools/kare/kare.m
 
 rm -rf "$TARGET"
 mv "$NEW" "$TARGET"

@@ -1,0 +1,7 @@
+NSMicrophoneUsageDescription = "Açtığın bir oyun sesli sohbet için mikrofonu kullanmak istiyor.";
+NSLocalNetworkUsageDescription = "Steam ve oyunlar evindeki ağda başka cihazları arıyor. İzin vermezsen de internetten oynayabilirsin.";
+NSRemovableVolumesUsageDescription = "Açtığın bir Windows programı takılı diske bakmak istiyor.";
+NSNetworkVolumesUsageDescription = "Açtığın bir Windows programı ağdaki bir diske bakmak istiyor.";
+NSDownloadsFolderUsageDescription = "İndirilenler klasöründen seçtiğin Windows programını açmak için.";
+NSDesktopFolderUsageDescription = "Masaüstünden seçtiğin Windows programını açmak için.";
+NSDocumentsFolderUsageDescription = "Belgeler klasöründen seçtiğin Windows programını açmak için.";

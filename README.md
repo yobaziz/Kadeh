@@ -1,44 +1,91 @@
 # Kadeh
 
-Windows oyunlarını Mac'te açan küçük bir uygulama. Wine'ı, Apple'ın D3DMetal'ini ve açık kaynak DXMT'yi tek pencereden yönetir.
+**English** · [Türkçe](README.tr.md)
 
-- Ayrı ayrı "bottle"lar, tek tıkla Steam kurulumu
-- Çevirmen seçimi: D3DMetal veya DXMT
-- MetalFX ile büyütme: Kalite, Dengeli, Performans
-- Kare üretme: 60 fps oyunu 120 fps gösterir
-- FPS sınırı ve oyunun üstünde FPS, ısı, bellek göstergesi
+Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on Apple Silicon. It puts Wine, Apple's D3DMetal and the open source DXMT behind one simple window.
 
-Kişisel bir projedir, erken aşamadadır. Apple, Valve veya CodeWeavers ile ilgisi yoktur.
+> **Alpha.** Tested on a single Mac with a handful of games. Expect bugs.
 
-## Gerekenler
+![Kadeh main window](docs/app.png)
 
-- Apple Silicon Mac ve Rosetta
-- macOS 15 veya üstü (kare üretme için macOS 26)
-- Xcode veya Command Line Tools
+## Why
 
-## Kurulum
+- Run Windows Steam games on a Mac without learning Wine.
+- Stay light: a small native app, no background services.
+- Get playable frame rates on a fanless MacBook Air.
 
-```bash
-scripts/setup-wine.sh "<Wine Staging 11.16 uygulamasının içindeki wine klasörü>"
-scripts/setup-dxmt.sh
-scripts/setup-d3dmetal.sh <Game Porting Toolkit arşivi>
-scripts/build.sh
-open build/Kadeh.app
-```
+## Features
 
-Wine, DXMT ve D3DMetal bu depoda **yoktur**; her birinin kendi lisansı vardır. D3DMetal, Apple'ın Game Porting Toolkit'inin parçasıdır, Apple'ın lisansıyla kendin indirirsin ve paylaşamazsın. D3DMetal olmadan DXMT çalışır; büyütme ve kare üretme D3DMetal ister.
+- **Bottles:** separate Windows environments, with one-click Steam setup
+- **Translator choice:** D3DMetal or DXMT, per bottle
+- **MetalFX upscaling:** Quality, Balanced and Performance
+- **Frame generation (2×):** shows a 60 fps game at 120 fps
+- **FPS limit and overlay:** FPS, temperature, memory and load on top of the game
 
-## macOS izinleri
+The app is in English and Turkish, with light and dark appearance. Upscaling and frame generation need D3DMetal and a 64-bit game.
 
-Kadeh ekran kaydı, erişilebilirlik ya da tam disk erişimi **istemez**. Oyunlar Belgeler, Masaüstü gibi klasörlerini görmez; her bottle'ın kendi klasörleri vardır. Şunları yalnızca gerektiğinde macOS sorabilir, reddedebilirsin:
+## Performance
 
-- **Yerel ağ:** Steam evdeki cihazları ararken
-- **Mikrofon:** oyunda sesli sohbet açarsan
-- **Takılı veya ağdaki disk:** bir program oraya bakarsa
+M2 MacBook Air (8-core GPU, 16 GB, no fan), 1920×1080 at 120 Hz, macOS 27, one game: Aviassembly. Your results will differ.
 
-## Bilinen sınırlar
+**Upscaling**, in game, plane parked on the runway:
 
-- Hile korumalı çevrimiçi oyunların çoğu Wine'da açılmaz.
-- Kare üretme hareketi akıcılaştırır ama tepkiyi hızlandırmaz, biraz geciktirir.
+| Mode | Rendered at | FPS |
+|---|---|---|
+| Off | 1080p | 76 |
+| Quality | 900p | 84 |
+| Balanced | 720p | 99 |
+| Performance | 576p | about 115 |
 
-Teknik kararlar ve ölçümler: [CLAUDE.md](CLAUDE.md)
+![The same scene in all four modes](docs/upscaling.jpg)
+
+**Frame generation**, main menu, Balanced upscaling:
+
+| Game renders | Screen shows | Frame pacing |
+|---|---|---|
+| 60 fps | 120 fps | every frame on time |
+| 45 fps | 90 fps | slightly uneven, 90 does not divide into 120 Hz |
+| 30 fps | 60 fps | every frame on time |
+
+![A generated frame between two real ones](docs/frame-generation.jpg)
+
+Motion looks smoother, but input does not get faster. It adds a small delay, so leave it off in competitive games.
+
+**Translators**, main menu, 1080p, no upscaling: D3DMetal 69–74 fps, DXMT 41–42 fps.
+
+A fanless Mac slows down when it gets hot. A 45 or 30 fps limit helps in long sessions.
+
+## Install
+
+You need an Apple Silicon Mac with macOS 15 or later, Rosetta and about 3 GB of free space. If Rosetta is missing, Kadeh tells you how to install it. Frame generation needs macOS 26.
+
+1. Download `Kadeh-0.1-alpha.zip` from [Releases](../../releases) and unzip it.
+2. Move Kadeh to Applications and open it. macOS will block it, because the app is not notarized by Apple.
+3. Open **System Settings → Privacy & Security** and click **Open Anyway**.
+4. In Kadeh, press **Start Setup**. It downloads Wine, DXMT and D3DMetal, about 470 MB in total.
+
+Those three are not included in the download and keep their own licenses. D3DMetal is part of Apple's Game Porting Toolkit and is covered by Apple's license.
+
+To build it yourself you need Xcode or the Command Line Tools: run `scripts/setup-wine.sh`, `scripts/setup-dxmt.sh`, `scripts/setup-d3dmetal.sh` and then `scripts/build.sh`.
+
+## Permissions
+
+Kadeh never asks for Screen Recording, Accessibility or Full Disk Access, and games do not see your Documents or Desktop folders. macOS may ask about the local network (Steam), the microphone (voice chat) or external disks. You can say no.
+
+## Known limits
+
+- Most online games with anti-cheat will not run.
+- The first launch of a game can be slow while Rosetta translates it.
+- On-screen text gets softer with upscaling and in generated frames.
+
+## Made with AI
+
+The code, tests and measurements in this project were written and run by an AI assistant, Claude Code. A human decides what gets built and tests it with real games. Please read the code with that in mind, and report anything that looks wrong.
+
+Technical decisions and measurements, in Turkish: [CLAUDE.md](CLAUDE.md)
+
+## Credits
+
+[Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple's Game Porting Toolkit, the macOS builds by [Gcenx](https://github.com/Gcenx), and [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine) for the Steam window research.
+
+Not affiliated with Apple, Valve or CodeWeavers.

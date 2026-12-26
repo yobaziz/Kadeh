@@ -1,21 +1,22 @@
 # Kadeh
 
 Apple Silicon Mac için küçük, CrossOver benzeri bir SwiftUI uygulaması.
-Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi çakışırsa stabiliteyi seç.
+Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi çakışırsa stabiliteyi seç.
 
 ## Komutlar
-- `scripts/setup-wine.sh` – Wine'ı uygulamanın klasörüne kopyalar (bir kez)
+- `scripts/setup-wine.sh` – Wine Staging 11.16'yı indirir ve kurar (bir kez)
 - `scripts/setup-dxmt.sh` – DXMT 0.81'i indirir, köprüyü derler, ikinci Wine kopyasını hazırlar (kopru.m değişince de çalıştır)
 - `scripts/setup-d3dmetal.sh` – isteğe bağlı: D3DMetal'li kopya (setup-dxmt.sh'den **sonra**; kopru.m, tools/d3dmetal veya wine-dxmt değişince de çalıştır)
-- `scripts/build.sh` – `build/Kadeh.app` oluşturur
+- `scripts/build.sh` – `build/Kadeh.app` oluşturur (`scripts/build.sh <yol>` başka yere)
+- `scripts/kur.sh` – uygulamadaki "Kurulumu Başlat": üç kurulum betiğini sırayla çalıştırır
 - `swift test` – testler; gerçek Wine ile geçici klasörde çalışır, iki bottle paralel, yaklaşık 40 sn
 - `KADEH_ORNEK="$PWD/build/ornekler" swift test --filter ornekler` – elle deneme için çöken ve hata veren .exe üretir
 
 ## Yerler
-- `~/MacWine`: eski deneme. **Sadece oku, değiştirme.**
+- `~/MacWine` varsa eski denemedir: **sadece oku, değiştirme.**
 - `~/Library/Application Support/Kadeh/Runtime/wine`: Wine Staging 11.16 (Intel, Rosetta ile çalışır). Wine'ı baştan derleme.
 - `~/Library/Application Support/Kadeh/Runtime/wine-dxmt`: aynı Wine + DXMT + köprü (yaklaşık 40 MB ek yer)
-- `tools/kopru`: DXMT–Wine köprüsü. `tools/ucgen`: DX11 deneme programı (.exe'ler hazır; değişirse derle.sh ve llvm-mingw gerekir)
+- `tools/kopru`: Wine köprüsü (DXMT ve D3DMetal). `tools/ucgen`: DX11 deneme programı (.exe'ler hazır; değişirse derle.sh ve llvm-mingw gerekir)
 - `~/Library/Application Support/Kadeh/Bottles/<isim>`: bottle'lar
 - `~/Library/Logs/Kadeh`: loglar, en yeni 30 tanesi kalır
 
@@ -33,6 +34,15 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - `.kadeh-hazir` dosyası kurulumun tamamlandığını gösterir; yoksa arayüz "Kurulumu Tamamla" der.
 - Kurulum logundaki 1053/1115 servis hataları zararsız: Wine o sırada kapanıyor. Sonraki açılışta servisler çalışıyor.
 
+### İlk kurulum, dil, görünüm
+- Üç Wine klasöründen biri eksikse `SetupView` görünür. `scripts/kur.sh` üçünü kendi adreslerinden indirir (SHA-256 kontrollü, yarıda kalırsa sürer) ve kurar. Bu üçü uygulamaya **konmaz**.
+- Kullanıcının Mac'inde derleyici yoktur: `build.sh` kendi parçalarımızı (`derle-kopru.sh`) `Contents/Resources/kurulum/hazir` içine koyar. Kurulum betikleri orada `hazir` varsa onu kullanır, yoksa derler.
+- Uygulama açılırken kurulu parçalar içindekinden farklıysa yeniler (`updateOwnParts`). Kopru.m değişince betikleri yeniden çalıştırmak gerekmez, `build.sh` + açmak yeter.
+- İnternetten inen uygulamanın dosyaları karantina işaretlidir; `cp -X` bunu **silmez**, betikler `xattr -d` kullanır.
+- Kurulumu denemek için boş ev: `HOME=<klasör> CFFIXED_USER_HOME=<klasör> build/Kadeh.app/Contents/MacOS/Kadeh`.
+- Dil: `say("Türkçe", "English")`, iki dil yan yana. Ayar `dil` (boş: Mac'in dili). Köprü dili `.oyun-ayari`nın 5. sayısından okur. Log satırları hep Türkçe.
+- Görünüm: ayar `gorunum` (boş: Mac ile aynı), `NSApp.appearance` ile bütün pencerelere uygulanır.
+
 ### DXMT
 - Bottle'da `.kadeh-dxmt` dosyası varsa `wine-dxmt`, yoksa `wine` ile çalışır. İki kopya karışmasın diye ayar yalnızca bottle boşken değişir.
 - DXMT, pencereyi `winemac.so` içindeki gizli `macdrv_functions` tablosundan ister. Wine'ı baştan derlemek yerine
@@ -47,17 +57,15 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - 1080p 47 fps, 720p 72 fps. Oyun içinde gölge+SSAO+AA kapalı/açık: 71/21 fps (tek ölçüm). Kazanç oyunun kendi çözünürlük ve efekt ayarında.
 - Aynı ölçümde fare tek başına menüde fps düşürmedi (47 sabit); oyuna girince düşüyor.
 - MetalFX (`DXMT_METALFX_SPATIAL_SWAPCHAIN`) eklenmedi: Unity çerçevesiz tam ekranda zaten hep 1080p yüzeye çizip kendi büyütüyor, faydası görülmedi.
-- Gösterge (Kapalı/Sade/Orta/Detaylı) ve FPS sınırı (Yok/30/45/60): Kadeh `Bottles/.oyun-ayari` dosyasına yazar (`<gösterge> <sınır> <büyütme> <kare üretme>`), köprü saniyede bir okur; oyun açıkken de değişir. Yolu `KADEH_AYAR` ile gider. Adı "steam" ile başlayan programlar atlanır. Gösterge açıkken loga saniyede bir `gosterge:` satırı düşer. Detaylı modun hıza etkisi ölçülemedi (aynı koşuda açıp kapatarak, ikisi de 70-75 fps).
+- Gösterge (Kapalı/Sade/Orta/Detaylı) ve FPS sınırı (Yok/30/45/60): Kadeh `Bottles/.oyun-ayari` dosyasına yazar (`<gösterge> <sınır> <büyütme> <kare üretme> <dil>`), köprü saniyede bir okur; oyun açıkken de değişir. Yolu `KADEH_AYAR` ile gider. Adı "steam" ile başlayan programlar atlanır. Gösterge açıkken loga saniyede bir `gosterge:` satırı düşer. Detaylı modun hıza etkisi ölçülemedi (aynı koşuda açıp kapatarak, ikisi de 70-75 fps).
 - **Fansız Mac'te asıl düşman ısı:** uçak pistte dururken bile DXMT 35 sn 40 fps verip 20'ye iniyor; o anda macOS işlemciyi ~4 kat yavaşlatıyor (sabit bir hesap 85 ms yerine 350+ ms), sıcaklık göstergesi ~60°C'de kalıyor. `thermalState` bunu göstermiyor (1'de kalıyor). Eski/yeni köprü sıcak Mac'te aynı (30/28 fps).
 - FPS sınırı buna iyi geliyor: D3DMetal + 45, sıcak Mac'te toparlanıp son 90 sn 45'te kaldı; DXMT + 30 bir dakikadan uzun tuttu, sonra hafif düştü. Önerilen: D3DMetal + 45.
 - Apple'ın hazır göstergesi yalnızca geliştirirken: `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1`. Ona satır eklemek (`addLabel:after:`) güvenilmez; katmanın `developerHUDProperties` ayarı tek başına hiçbir şey göstermez.
 - Steam menüleri arkadayken (öndeki Windows penceresi başka sürecinse) köprü onları saniyede 5 kareye indirir (`rest`). Durmadan çizen deneme penceresinde GPU payı %2,0 -> %0,2. Girişli Steam'de kazanç henüz ölçülmedi.
 - **Ölçerken ısı yanıltır:** Mac ısınınca aynı sahne bir dakikada 64'ten 37 fps'ye iniyor. Ayrı koşuları kıyaslama; tek koşu içinde değiştir veya sırayı karıştır, arka planı kontrol et.
-- Kullanıcının kendi oyununda (26.12.2026, Aviassembly oyun içi, sırayla): D3DMetal medyan 60, DXMT 38, D3DMetal 52 fps. Kullanıcı D3DMetal'de takılmanın da az olduğunu söylüyor.
+- Elle oynarken (26.12.2026, Aviassembly oyun içi, sırayla): D3DMetal medyan 60, DXMT 38, D3DMetal 52 fps; D3DMetal'de takılma da daha az.
 - Açık Steam penceresi arkada ekran kartının ~%21'ini kullanıyordu (tek gözlem, ucgen/Aviassembly ölçülürken).
-
-- Kullanıcının oyun içi sonuçları: Aviassembly 1080p ~20 fps, Pukey Goddess 1080p en düşük ayar ~60 fps. Yukarıdaki sabit sayılar menüdendir; Aviassembly'nin oyun içi yavaşlığının sebebi **bulunmadı** (çeviri katmanı mı, oyunun kendisi mi belli değil).
-- Karar: çözünürlük düşürmek yerine 1080p + düşük ayar tercih ediliyor.
+- 1080p + düşük ayar, çözünürlük düşürmeye tercih edilir.
 
 ### D3DMetal (Apple'ın çevirmeni)
 - `scripts/setup-d3dmetal.sh` üçüncü Wine kopyasını (`Runtime/wine-d3dmetal`) hazırlar; temeli `wine-dxmt`, D3DMetal 3.0 Gcenx'in GPTK 3.0-3 paketinden. **Apple'ın lisansı: projeye koyma, dağıtma**, her Mac kendi indirir.
@@ -94,7 +102,7 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 
 ### Oyun içi videolar
 - DXMT 0.81 NV12 biçimini bilmiyor (istek açık: 3Shain/dxmt#229). `setup-dxmt.sh`, `winegstreamer.dll` içinde çözücünün D3D11 sözünü 1'den 0'a çevirir; oyun videoyu normal bellekten alır. Yalnızca `wine-dxmt` kopyasında.
-- İşaret: logda "invalid format: 103" ve "Failed to initialize allocator" (Pukey Goddess'ta 37 video, 370 satır).
+- İşaret: logda "invalid format: 103" ve "Failed to initialize allocator".
 
 ### Steam
 - Steam'de pencereyi bir süreç açar, içini başka bir süreç (GPU süreci) çizer. Siyah pencerenin sebebi buydu. Steam'in dosyaları **değiştirilmez**; güncellenince bozulmasın.
@@ -106,7 +114,7 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 - Örnek projenin yolu (steamwebhelper'ı sarmalayıcıyla değiştirip `--single-process`) kullanılmadı: her Steam güncellemesinde bozulabilir.
 - Güncellemeye dayanıklılık (`SteamCare.swift`): Steam açılmadan önce, son iki arayüz açılışı çökmesizse o sürüm `<bottle>/steam-yedek/<sürüm>` içine APFS kopyasıyla yedeklenir (en yeni 2 sürüm). "Onar" arayüz dosyalarını siler, Steam kendi paketinden geri koyar. "Çalışan Sürüme Dön" yedeği koyar ve `steam.cfg` ile güncellemeyi kilitler; "Onar" kilidi açar. `steamapps`, `userdata`, `config` hiçbir adımda değişmez.
 - Sınır: Çökmeden siyah kalan bir sürüm sağlam sanılıp yedeklenebilir; bu yüzden iki sürüm saklanır. Valve eski sürümle girişi bir gün kapatabilir; geri dönüş geçici çözümdür.
-- Küçültülen pencerenin içi 0x0 görünür. Köprü eskiden görüntüyü gizliyordu ya da Steam baştan kurarken eskisini hemen siliyordu; Dock'tan siyah gelmesinin sebebi buydu (kullanıcı düzeldiğini doğruladı). Artık son görüntü yenisi çizilene kadar durur (`ucgen kucult` / `yenile` testleri).
+- Küçültülen pencerenin içi 0x0 görünür. Köprü eskiden görüntüyü gizliyordu ya da Steam baştan kurarken eskisini hemen siliyordu; Dock'tan siyah gelmesinin sebebi buydu (düzeldi, elle denendi). Artık son görüntü yenisi çizilene kadar durur (`ucgen kucult` / `yenile` testleri).
 - Köprüyü Steam açıkken denemek için: ayrı wine-dxmt kopyasına derle, `KADEH_DXMT=<klasör> swift test` (D3DMetal için `KADEH_HEDEF=<klasör> scripts/setup-d3dmetal.sh`, sonra `KADEH_D3DMETAL=<klasör>`). İki `swift test` aynı anda çalışmaz, sıra bekler.
 - Hız ölçümü (26.12.2026): köprü kare başına ~0,1 ms ekliyor, arayüz 120 kare/sn çiziyor, menü taklidi 12 ms, pencere taşıma ~3-5 ms, küçültüp geri açma ~0,7 sn (Steam'siz denemede de en kötü 0,66 sn). Kalan yavaşlığın sebebi kesinleşmedi; en güçlü aday Rosetta altında Steam'in JavaScript'i. Kanıtsız hız ayarı ekleme.
 - Gerçek Steam'le uçtan uca test: girişsiz bir kopyayla `KADEH_STEAM_KOK=<klasör> swift test`.
@@ -119,7 +127,8 @@ Kullanıcı yeni başlıyor: Türkçe ve basit anlat. Öncelik: **önce stabilit
 
 Her aşamada: derle, çalıştır, logu oku, düzelt, commit at, kullanıcıya neyi deneyeceğini söyle.
 
-## Sonraya bırakılanlar (kullanıcı "şu an değil" dedi, istemeden başlama)
+## Sonraya bırakılanlar (istenmeden başlama)
+- Çoklu kare üretme (3x, 4x): önce ölç, kötüyse ekleme.
 - Oyunun üstünde açılan, Steam Deck'teki gibi ayrı bir hızlı ayar arayüzü.
 - DXMT'de büyütme (şimdilik yalnızca D3DMetal) ve oyunun kendi DLSS seçeneğini MetalFX'e bağlama (GPTK'nın nvngx/nvapi parçaları).
 - Bilinen küçük sorun: Steam menüleri ve pencere taşıma hafif takılıyor.

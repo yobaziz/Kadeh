@@ -18,20 +18,25 @@ public struct Bottle: Identifiable, Hashable, Sendable {
 
 public enum KadehError: LocalizedError, Equatable {
     case wineMissing, dxmtMissing, d3dMetalMissing, badName, nameTaken, busy, setupFailed(String, Int32)
+    case rosettaMissing, setupDownload, diskFull, installFailed(Int32)
     case steamDownload, steamSetup(Int32), noSteamBackup
 
     public var errorDescription: String? {
         switch self {
-        case .wineMissing: "Wine bulunamadı. Önce scripts/setup-wine.sh çalıştırılmalı."
-        case .dxmtMissing: "DXMT bulunamadı. Önce scripts/setup-dxmt.sh çalıştırılmalı."
-        case .d3dMetalMissing: "D3DMetal bulunamadı. Önce scripts/setup-d3dmetal.sh çalıştırılmalı."
-        case .steamDownload: "Steam kurulum dosyası Valve'dan indirilemedi. İnternet bağlantını kontrol edip tekrar dene."
-        case .steamSetup(let code): "Steam kurulamadı (kod \(code)). Ayrıntı log dosyasında."
-        case .noSteamBackup: "Henüz yedek yok. Steam bir kez sorunsuz açılıp kapandıktan sonra oluşur."
-        case .busy: "Önce bu bottle'daki programları kapat."
-        case .badName: "Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez."
-        case .nameTaken: "Bu isimde bir bottle zaten var."
-        case .setupFailed(let step, let code): "Bottle kurulamadı: \(step) adımı \(code) koduyla bitti."
+        case .wineMissing: say("Wine bulunamadı. Önce kurulumu yap.", "Wine is missing. Run setup first.")
+        case .dxmtMissing: say("DXMT bulunamadı. Önce kurulumu yap.", "DXMT is missing. Run setup first.")
+        case .d3dMetalMissing: say("D3DMetal bulunamadı. Önce kurulumu yap.", "D3DMetal is missing. Run setup first.")
+        case .rosettaMissing: say("Rosetta gerekiyor. Terminal'i aç, “softwareupdate --install-rosetta” yaz, bitince tekrar dene.", "Rosetta is required. Open Terminal, run “softwareupdate --install-rosetta”, then try again.")
+        case .setupDownload: say("İndirme yarıda kaldı. İnternet bağlantını kontrol edip tekrar bas, kaldığı yerden sürer.", "The download was interrupted. Check your internet connection and press the button again, it continues where it stopped.")
+        case .diskFull: say("Yer yetmiyor. En az 3 GB boş yer aç ve tekrar dene.", "Not enough space. Free up at least 3 GB and try again.")
+        case .installFailed(let code): say("Kurulum bitmedi (kod \(code)). Ayrıntı ~/Library/Logs/Kadeh klasöründe.", "Setup did not finish (code \(code)). Details are in ~/Library/Logs/Kadeh.")
+        case .steamDownload: say("Steam kurulum dosyası Valve'dan indirilemedi. İnternet bağlantını kontrol edip tekrar dene.", "Could not download the Steam installer from Valve. Check your internet connection and try again.")
+        case .steamSetup(let code): say("Steam kurulamadı (kod \(code)). Ayrıntı log dosyasında.", "Steam could not be installed (code \(code)). Details are in the log file.")
+        case .noSteamBackup: say("Henüz yedek yok. Steam bir kez sorunsuz açılıp kapandıktan sonra oluşur.", "There is no backup yet. One is made after Steam opens and closes once without trouble.")
+        case .busy: say("Önce bu bottle'daki programları kapat.", "Close the programs in this bottle first.")
+        case .badName: say("Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez.", "This name cannot be used. It cannot be empty, start with a dot, or contain / or :.")
+        case .nameTaken: say("Bu isimde bir bottle zaten var.", "A bottle with this name already exists.")
+        case .setupFailed(let step, let code): say("Bottle kurulamadı: \(step) adımı \(code) koduyla bitti.", "The bottle could not be set up: step “\(step)” ended with code \(code).")
         }
     }
 }
@@ -70,10 +75,13 @@ public final class BottleStore {
         self.paths = paths
         wine = Wine(paths: paths)
         refresh()
+        if let kit = Self.setupKit { wine.updateOwnParts(from: kit.appending(path: "hazir")) }
         // Uygulama kapalıyken açık kalmış programları tekrar tanı.
         if wineInstalled { for bottle in bottles where bottle.isReady { watch(bottle) } }
     }
 
+    /// Üç parça da yerinde mi? Değilse kurulum ekranı görünür.
+    public private(set) var runtimeInstalled = false
     public var wineInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.loader.path) }
 
     public func isInstalled(_ graphics: Graphics) -> Bool {
@@ -86,6 +94,7 @@ public final class BottleStore {
     }
 
     public func refresh() {
+        runtimeInstalled = Graphics.allCases.allSatisfy { FileManager.default.isExecutableFile(atPath: wine.loader(for: $0).path) }
         let found = (try? FileManager.default.contentsOfDirectory(
             at: paths.bottles, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
         bottles = found
@@ -192,6 +201,50 @@ public final class BottleStore {
         }
         return run
     }
+
+    // MARK: İlk kurulum
+
+    /// İlk kurulumun ne kadarı indi (0-1). Kurulum sürmüyorsa nil.
+    public private(set) var setupProgress: Double?
+    @ObservationIgnored private var setupProcess: Process?
+    /// Üç indirmenin toplam boyu.
+    private static let setupBytes = 193_568_360.0 + 35_092_578 + 239_200_808
+    /// Uygulamanın içindeki kurulum betikleri ve hazır parçalar (bkz. scripts/build.sh).
+    private static let setupKit = Bundle.main.resourceURL?.appending(path: "kurulum")
+
+    /// Wine, DXMT ve D3DMetal'i kendi adreslerinden indirip kurar (scripts/kur.sh).
+    public func installRuntime() async throws {
+        guard setupProgress == nil, let kit = Self.setupKit else { return }
+        setupProgress = 0
+        defer { setupProgress = nil; setupProcess = nil; refresh() }
+        let runtime = paths.wine.deletingLastPathComponent()
+        let log = try FileHandle(forWritingTo: newLog(named: "kurulum"))
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/bash")
+        process.arguments = [kit.appending(path: "scripts/kur.sh").path]
+        process.environment = ProcessInfo.processInfo.environment.merging(["KADEH_RUNTIME": runtime.path]) { $1 }
+        process.standardOutput = log
+        process.standardError = log
+        try process.run()
+        setupProcess = process
+        while process.isRunning {
+            try? await Task.sleep(for: .milliseconds(500))
+            let cache = runtime.appending(path: ".indirilen")
+            let files = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            let size = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            setupProgress = max(setupProgress ?? 0, min(1, Double(size) / Self.setupBytes))
+        }
+        switch process.terminationStatus {
+        case 0: break
+        case 10: throw KadehError.rosettaMissing
+        case 11: throw KadehError.setupDownload
+        case 12: throw KadehError.diskFull
+        case let code: throw KadehError.installFailed(code)
+        }
+    }
+
+    /// Uygulama kapanırken yarım kurulum arkada çalışmaya devam etmesin.
+    public func stopSetup() { setupProcess?.terminate() }
 
     // MARK: Steam
 

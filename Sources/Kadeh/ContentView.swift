@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     let store: BottleStore
+    @AppStorage(Language.key) private var language = ""
     @AppStorage("sonBottle") private var selection: String?
     @State private var askingName = false
     @State private var newName = ""
@@ -20,49 +21,49 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 200)
             .safeAreaInset(edge: .bottom) {
-                Button("Yeni Bottle", systemImage: "plus") { newName = ""; askingName = true }
+                Button(say("Yeni Bottle", "New Bottle"), systemImage: "plus") { newName = ""; askingName = true }
                     .buttonStyle(.borderless)
-                    .disabled(store.creating != nil)
+                    .disabled(store.creating != nil || !store.runtimeInstalled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
         } detail: {
-            if !store.wineInstalled {
-                ContentUnavailableView("Wine bulunamadı", systemImage: "exclamationmark.triangle",
-                                       description: Text("Proje klasöründeki scripts/setup-wine.sh dosyasını çalıştır."))
+            if !store.runtimeInstalled {
+                SetupView(store: store, error: $error)
             } else if let bottle = selected {
                 if store.installingSteam == bottle.name {
-                    ProgressView("Steam indiriliyor ve kuruluyor…")
+                    ProgressView(say("Steam indiriliyor ve kuruluyor…", "Downloading and installing Steam…"))
                 } else if store.creating == bottle.name {
-                    ProgressView("“\(bottle.name)” kuruluyor, yaklaşık 20 saniye sürer…")
+                    ProgressView(say("“\(bottle.name)” kuruluyor, yaklaşık 20 saniye sürer…", "Setting up “\(bottle.name)”, takes about 20 seconds…"))
                 } else if bottle.isReady {
                     BottleView(store: store, bottle: bottle, error: $error).id(bottle.name)
                 } else {
                     ContentUnavailableView {
-                        Label("Kurulum yarım kalmış", systemImage: "wrench")
+                        Label(say("Kurulum yarım kalmış", "Setup did not finish"), systemImage: "wrench")
                     } actions: {
-                        Button("Kurulumu Tamamla") { create(bottle.name) }
+                        Button(say("Kurulumu Tamamla", "Finish Setup")) { create(bottle.name) }
                     }
                 }
             } else {
-                ContentUnavailableView("Bottle seç veya oluştur", systemImage: "wineglass",
-                                       description: Text("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır."))
+                ContentUnavailableView(say("Bottle seç veya oluştur", "Choose or create a bottle"), systemImage: "wineglass",
+                                       description: Text(say("Bottle, Windows programlarının kurulduğu ayrı bir ortamdır.", "A bottle is a separate environment where Windows programs are installed.")))
             }
         }
         .frame(minWidth: 820, minHeight: 480)
-        .alert("Yeni bottle", isPresented: $askingName) {
-            TextField("İsim", text: $newName)
-            Button("Oluştur") { create(newName) }
-            Button("Vazgeç", role: .cancel) {}
+        .id(language)  // dil değişince bütün yazılar yenilensin
+        .alert(say("Yeni bottle", "New bottle"), isPresented: $askingName) {
+            TextField(say("İsim", "Name"), text: $newName)
+            Button(say("Oluştur", "Create")) { create(newName) }
+            Button(say("Vazgeç", "Cancel"), role: .cancel) {}
         }
-        .alert("Steam arayüzü çöküyor", isPresented: .init(get: { store.steamTrouble != nil },
+        .alert(say("Steam arayüzü çöküyor", "The Steam interface keeps crashing"), isPresented: .init(get: { store.steamTrouble != nil },
                                                         set: { if !$0 { store.steamTrouble = nil } })) {
-            Button("Tamam") {}
+            Button(say("Tamam", "OK")) {}
         } message: {
-            Text("Steam bir güncellemeyle bozulmuş olabilir. “Durdur”a bas, sonra sağ üstteki “Diğer” menüsünden önce “Steam'i Onar”ı, olmazsa “Çalışan Sürüme Dön”ü dene. Oyunların silinmez.")
+            Text(say("Steam bir güncellemeyle bozulmuş olabilir. “Durdur”a bas, sonra sağ üstteki “Diğer” menüsünden önce “Steam'i Onar”ı, olmazsa “Çalışan Sürüme Dön”ü dene. Oyunların silinmez.", "A Steam update may have broken it. Press “Stop”, then try “Repair Steam” from the “More” menu at the top right. If that does not help, try “Go Back to Working Version”. Your games are not deleted."))
         }
-        .alert("Bir sorun oldu", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("Tamam") {}
+        .alert(say("Bir sorun oldu", "Something went wrong"), isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button(say("Tamam", "OK")) {}
         } message: {
             Text(error ?? "")
         }
@@ -104,9 +105,9 @@ private struct BottleRow: View {
     }
 
     private var status: String {
-        if creating { return "Kuruluyor" }
-        if !bottle.isReady { return "Kurulum yarım kalmış" }
-        return busy ? "Çalışıyor" : "Kapalı"
+        if creating { return say("Kuruluyor", "Setting up") }
+        if !bottle.isReady { return say("Kurulum yarım kalmış", "Setup did not finish") }
+        return busy ? say("Çalışıyor", "Running") : say("Kapalı", "Off")
     }
 }
 
@@ -132,36 +133,36 @@ private struct BottleView: View {
         VStack(spacing: 0) {
             Form {
                 Section { launchRow }
-                Section("Görüntü") {
-                    setting("Çevirmen", graphicsNote) {
-                        Picker("Çevirmen", selection: .init(get: { bottle.graphics }, set: setGraphics)) {
-                            ForEach([Graphics.d3dMetal, .dxmt, .off], id: \.self) { Text($0.rawValue) }
+                Section(say("Görüntü", "Graphics")) {
+                    setting(say("Çevirmen", "Translator"), graphicsNote) {
+                        Picker(say("Çevirmen", "Translator"), selection: .init(get: { bottle.graphics }, set: setGraphics)) {
+                            ForEach([Graphics.d3dMetal, .dxmt, .off], id: \.self) { Text($0.name) }
                         }
                         .disabled(busy)
                     }
-                    setting("Büyütme", upscalingNote) {
-                        Picker("Büyütme", selection: bottle.graphics == .d3dMetal ? $upscaling : .constant(0)) {
+                    setting(say("Büyütme", "Upscaling"), upscalingNote) {
+                        Picker(say("Büyütme", "Upscaling"), selection: bottle.graphics == .d3dMetal ? $upscaling : .constant(0)) {
                             ForEach(Upscaling.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                         }
                         .disabled(bottle.graphics != .d3dMetal)
                     }
                 }
-                Section("Oyun sırasında") {
-                    setting("Kare üretme", framesNote) {
-                        Picker("Kare üretme", selection: bottle.graphics == .d3dMetal ? $generatesFrames : .constant(false)) {
-                            Text("Kapalı").tag(false)
-                            Text("2 kat").tag(true)
+                Section(say("Oyun sırasında", "While playing")) {
+                    setting(say("Kare üretme", "Frame generation"), framesNote) {
+                        Picker(say("Kare üretme", "Frame generation"), selection: bottle.graphics == .d3dMetal ? $generatesFrames : .constant(false)) {
+                            Text(say("Kapalı", "Off")).tag(false)
+                            Text(say("2 kat", "2×")).tag(true)
                         }
                         .disabled(bottle.graphics != .d3dMetal)
                     }
-                    setting("FPS sınırı", "Sabit hız, daha az ısınma. Oyun açıkken de değişir.") {
-                        Picker("FPS sınırı", selection: $fpsLimit) {
-                            Text("Yok").tag(0)
+                    setting(say("FPS sınırı", "FPS limit"), say("Sabit hız, daha az ısınma. Oyun açıkken de değişir.", "Steady speed, less heat. Can be changed while playing.")) {
+                        Picker(say("FPS sınırı", "FPS limit"), selection: $fpsLimit) {
+                            Text(say("Yok", "None")).tag(0)
                             ForEach([30, 45, 60], id: \.self) { Text("\($0)").tag($0) }
                         }
                     }
-                    setting("Gösterge", overlayNote) {
-                        Picker("Gösterge", selection: $overlay) {
+                    setting(say("Gösterge", "Overlay"), overlayNote) {
+                        Picker(say("Gösterge", "Overlay"), selection: $overlay) {
                             ForEach(Overlay.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                         }
                     }
@@ -184,20 +185,20 @@ private struct BottleView: View {
     private var launchRow: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(bottle.hasSteam ? "Steam" : "Steam kurulu değil").font(.title3.weight(.semibold))
+                Text(bottle.hasSteam ? "Steam" : say("Steam kurulu değil", "Steam is not installed")).font(.title3.weight(.semibold))
                 Text(launchNote).foregroundStyle(.secondary)
             }
             Spacer()
             if busy {
-                Button("Durdur", role: .destructive) {
+                Button(say("Durdur", "Stop"), role: .destructive) {
                     stopping = true
                     Task { await store.stop(bottle); stopping = false }
                 }
                 .disabled(stopping)
-                .help("Bu bottle'daki bütün Windows programlarını kapatır. Kaydedilmemiş işler kaybolur.")
+                .help(say("Bu bottle'daki bütün Windows programlarını kapatır. Kaydedilmemiş işler kaybolur.", "Closes every Windows program in this bottle. Unsaved work is lost."))
             }
-            Button("Program Aç…", action: chooseExe).help("Mac'teki bir .exe dosyasını seçip çalıştırır.")
-            Button(bottle.hasSteam ? "Steam'i Aç" : "Steam Kur", action: steam)
+            Button(say("Program Aç…", "Open Program…"), action: chooseExe).help(say("Mac'teki bir .exe dosyasını seçip çalıştırır.", "Choose an .exe file on your Mac and run it."))
+            Button(bottle.hasSteam ? say("Steam'i Aç", "Open Steam") : say("Steam Kur", "Install Steam"), action: steam)
                 .buttonStyle(.borderedProminent)
                 .disabled(openingSteam || store.installingSteam != nil)
         }
@@ -206,26 +207,27 @@ private struct BottleView: View {
     }
 
     private var launchNote: String {
-        if stopping { return "Programlar kapatılıyor…" }
-        if openingSteam { return "Steam açılıyor…" }
-        if busy { return "Windows programları açık" }
-        return bottle.hasSteam ? "Oyunların burada, açmaya hazır" : "Valve'ın sitesinden indirilir ve buraya kurulur"
+        if stopping { return say("Programlar kapatılıyor…", "Closing programs…") }
+        if openingSteam { return say("Steam açılıyor…", "Opening Steam…") }
+        if busy { return say("Windows programları açık", "Windows programs are open") }
+        return bottle.hasSteam ? say("Oyunların burada, açmaya hazır", "Your games are here, ready to play") : say("Valve'ın sitesinden indirilir ve buraya kurulur", "Downloaded from Valve and installed here")
     }
 
     private var moreMenu: some View {
-        Menu("Diğer", systemImage: "ellipsis.circle") {
+        Menu(say("Diğer", "More"), systemImage: "ellipsis.circle") {
             if bottle.hasSteam {
-                Section(bottle.steamUpdatesLocked ? "Steam güncellemeleri durduruldu, onarınca açılır" : "Steam bozulursa (oyunların silinmez)") {
-                    Button("Steam'i Onar ve Aç") { steamCare(store.repairSteam) }.disabled(openingSteam || busy)
-                    Button("Çalışan Sürüme Dön ve Aç") { steamCare(store.rollBackSteam) }
+                Section(bottle.steamUpdatesLocked ? say("Steam güncellemeleri durduruldu, onarınca açılır", "Steam updates are paused, repairing resumes them") : say("Steam bozulursa (oyunların silinmez)", "If Steam breaks (your games stay)")) {
+                    Button(say("Steam'i Onar ve Aç", "Repair and Open Steam")) { steamCare(store.repairSteam) }.disabled(openingSteam || busy)
+                    Button(say("Çalışan Sürüme Dön ve Aç", "Go Back to Working Version and Open")) { steamCare(store.rollBackSteam) }
                         .disabled(openingSteam || busy || !bottle.hasSteamBackup)
                 }
             }
-            Section("Sorun ararken") {
-                Button("Not Defteri'ni Aç") {
-                    start { try store.launch(["notepad"], title: "Not Defteri", in: bottle, verbose: verbose) }
+            SettingsLink { Text(say("Ayarlar…", "Settings…")) }
+            Section(say("Sorun ararken", "Troubleshooting")) {
+                Button(say("Not Defteri'ni Aç", "Open Notepad")) {
+                    start { try store.launch(["notepad"], title: say("Not Defteri", "Notepad"), in: bottle, verbose: verbose) }
                 }
-                Toggle("Ayrıntılı Kayıt Tut", isOn: $verbose)
+                Toggle(say("Ayrıntılı Kayıt Tut", "Keep Detailed Logs"), isOn: $verbose)
             }
         }
     }
@@ -243,46 +245,46 @@ private struct BottleView: View {
     }
 
     private var graphicsNote: String {
-        if busy { return "Değiştirmek için önce programları durdur." }
+        if busy { return say("Değiştirmek için önce programları durdur.", "Stop the programs first to change this.") }
         return switch bottle.graphics {
-        case .d3dMetal: "Apple'ın çevirmeni. Çoğu oyunda en hızlısı."
-        case .dxmt: "Açık kaynak. D3DMetal bir oyunda sorun çıkarırsa kullan."
-        case .off: "DirectX 10 ve 11 oyunları açılmaz."
+        case .d3dMetal: say("Apple'ın çevirmeni. Çoğu oyunda en hızlısı.", "Apple's translator. Fastest in most games.")
+        case .dxmt: say("Açık kaynak. D3DMetal bir oyunda sorun çıkarırsa kullan.", "Open source. Use it if D3DMetal has trouble with a game.")
+        case .off: say("DirectX 10 ve 11 oyunları açılmaz.", "DirectX 10 and 11 games will not open.")
         }
     }
 
     private var upscalingNote: String {
-        guard bottle.graphics == .d3dMetal else { return "Yalnızca D3DMetal ile çalışır." }
+        guard bottle.graphics == .d3dMetal else { return say("Yalnızca D3DMetal ile çalışır.", "Works only with D3DMetal.") }
         let mode = switch Upscaling(rawValue: upscaling) ?? .off {
-        case .off: "Oyun tam çözünürlükte çizer."
-        case .quality: "Tam çözünürlüğe çok yakın, biraz daha hafif."
-        case .balanced: "Biraz daha yumuşak görüntü, belirgin hız."
-        case .performance: "En hızlısı. İnce ayrıntılar yumuşar."
+        case .off: say("Oyun tam çözünürlükte çizer.", "The game renders at full resolution.")
+        case .quality: say("Tam çözünürlüğe çok yakın, biraz daha hafif.", "Very close to full resolution, a bit lighter.")
+        case .balanced: say("Biraz daha yumuşak görüntü, belirgin hız.", "Slightly softer image, clearly faster.")
+        case .performance: say("En hızlısı. İnce ayrıntılar yumuşar.", "Fastest. Fine details get softer.")
         }
-        return busy ? mode + " Oyunu yeniden açınca değişir." : mode
+        return busy ? mode + say(" Oyunu yeniden açınca değişir.", " Changes when you reopen the game.") : mode
     }
 
     private var framesNote: String {
-        guard bottle.graphics == .d3dMetal else { return "Yalnızca D3DMetal ile çalışır." }
-        guard generatesFrames else { return "Araya yapay kare koyup hareketi akıcılaştırır." }
+        guard bottle.graphics == .d3dMetal else { return say("Yalnızca D3DMetal ile çalışır.", "Works only with D3DMetal.") }
+        guard generatesFrames else { return say("Araya yapay kare koyup hareketi akıcılaştırır.", "Adds made-up frames in between for smoother motion.") }
         return upscaling >= Upscaling.balanced.rawValue
-            ? "Hareket daha akıcı, tepki biraz daha geç."
-            : "Büyütme Dengeli veya Performans'tayken en iyisi."
+            ? say("Hareket daha akıcı, tepki biraz daha geç.", "Smoother motion, slightly later response.")
+            : say("Büyütme Dengeli veya Performans'tayken en iyisi.", "Works best with Balanced or Performance upscaling.")
     }
 
     private var overlayNote: String {
         switch Overlay(rawValue: overlay) ?? .off {
-        case .off: "Oyunun köşesinde bilgi gösterilmez."
-        case .simple: "Yalnızca FPS."
-        case .medium: "FPS, işlemci, ekran kartı, bellek ve ısı."
-        case .detailed: "Hepsi, oyunun payı ve kare grafiği."
+        case .off: say("Oyunun köşesinde bilgi gösterilmez.", "Nothing is shown over the game.")
+        case .simple: say("Yalnızca FPS.", "FPS only.")
+        case .medium: say("FPS, işlemci, ekran kartı, bellek ve ısı.", "FPS, CPU, GPU, memory and temperature.")
+        case .detailed: say("Hepsi, oyunun payı ve kare grafiği.", "Everything, the game's share and a frame graph.")
         }
     }
 
     private var logBar: some View {
         HStack(spacing: 8) {
             Button { showsLog.toggle() } label: {
-                Label("Kayıtlar", systemImage: showsLog ? "chevron.down" : "chevron.right").contentShape(.rect)
+                Label(say("Kayıtlar", "Logs"), systemImage: showsLog ? "chevron.down" : "chevron.right").contentShape(.rect)
             }
             .buttonStyle(.plain)
             Spacer()
@@ -296,10 +298,10 @@ private struct BottleView: View {
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Button("Finder'da Göster") { NSWorkspace.shared.activateFileViewerSelecting([run.logFile]) }
+                    Button(say("Finder'da Göster", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([run.logFile]) }
                 }
             } else {
-                Text("Henüz program açılmadı").foregroundStyle(.secondary)
+                Text(say("Henüz program açılmadı", "No program opened yet")).foregroundStyle(.secondary)
             }
         }
         .controlSize(.small)
@@ -311,7 +313,7 @@ private struct BottleView: View {
         if let run {
             LogView(run: run).frame(minHeight: 160, maxHeight: .infinity)
         } else {
-            Text("Açtığın programın yazdıkları burada görünür.")
+            Text(say("Açtığın programın yazdıkları burada görünür.", "Output from the program you open appears here."))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
         }
@@ -319,8 +321,8 @@ private struct BottleView: View {
 
     private func chooseExe() {
         let panel = NSOpenPanel()
-        panel.message = "“\(bottle.name)” içinde çalıştırılacak Windows programını seç"
-        panel.prompt = "Çalıştır"
+        panel.message = say("“\(bottle.name)” içinde çalıştırılacak Windows programını seç", "Choose a Windows program to run in “\(bottle.name)”")
+        panel.prompt = say("Çalıştır", "Run")
         panel.allowedContentTypes = [UTType(filenameExtension: "exe")].compactMap { $0 }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if url.standardizedFileURL.path.lowercased() == bottle.steam.standardizedFileURL.path.lowercased() {
@@ -375,7 +377,7 @@ private struct StatusLine: View {
             Image(systemName: icon.0).foregroundStyle(icon.1)
             Text("\(run.title): \(run.summary)").lineLimit(1)
             if busy && !run.isRunning {
-                Text("arka planda açık program var").foregroundStyle(.secondary)
+                Text(say("arka planda açık program var", "a program is open in the background")).foregroundStyle(.secondary)
             }
         }
     }

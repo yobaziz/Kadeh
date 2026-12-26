@@ -377,9 +377,9 @@ static struct { double times[1000]; int count, fresh; double last, since; } fram
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
-// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3> <kare üretme 0-1>". Saniyede bir okunur, oyun açıkken de değişir.
+// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3> <kare üretme 0-1> <dil: 0 Türkçe, 1 İngilizce>". Saniyede bir okunur, oyun açıkken de değişir.
 static const char *settings_file;
-static _Atomic int overlay, fps_limit, upscale, generate;
+static _Atomic int overlay, fps_limit, upscale, generate, english;
 
 #include "kare.h"
 
@@ -390,13 +390,14 @@ static BOOL is_d3dmetal(void) {
 }
 
 static void read_settings(void) {
-    int shown, limit, mode, frame;
+    int shown, limit, mode, frame, language = 0;
     FILE *file = fopen(settings_file, "r");
     if (!file) return;
-    if (fscanf(file, "%d %d %d %d", &shown, &limit, &mode, &frame) == 4) {
+    if (fscanf(file, "%d %d %d %d %d", &shown, &limit, &mode, &frame, &language) >= 4) {
         overlay = shown;
         fps_limit = limit;
         upscale = mode;
+        english = language;
         generate = frame && is_d3dmetal();
     }
     fclose(file);
@@ -738,30 +739,30 @@ static NSString *temperature(void) {
 static void add_details(NSMutableArray *rows, CAMetalLayer *layer, double fps, const double *recent, int count) {
     double longest = 0, gb = 1 << 30;
     for (int i = 0; i < count; i++) longest = MAX(longest, recent[i]);
-    [rows addObject:@[@"Kare süresi", fps > 0 ? [NSString stringWithFormat:@"%.1f ms", 1000 / fps] : @"-"]];
-    [rows addObject:@[@"En uzun kare", [NSString stringWithFormat:@"%.0f ms", longest * 1000]]];
+    [rows addObject:@[(english ? @"Frame time" : @"Kare süresi"), fps > 0 ? [NSString stringWithFormat:@"%.1f ms", 1000 / fps] : @"-"]];
+    [rows addObject:@[(english ? @"Longest frame" : @"En uzun kare"), [NSString stringWithFormat:@"%.0f ms", longest * 1000]]];
 
     static double last_cpu, last_time;
     struct rusage used;
     getrusage(RUSAGE_SELF, &used);
     double cpu = used.ru_utime.tv_sec + used.ru_stime.tv_sec + (used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6;
     double now = CACurrentMediaTime();
-    if (last_time) [rows addObject:@[@"Oyun CPU", [NSString stringWithFormat:@"%.1f çekirdek", (cpu - last_cpu) / (now - last_time)]]];
+    if (last_time) [rows addObject:@[(english ? @"Game CPU" : @"Oyun CPU"), [NSString stringWithFormat:(english ? @"%.1f cores" : @"%.1f çekirdek"), (cpu - last_cpu) / (now - last_time)]]];
     last_cpu = cpu;
     last_time = now;
 
     task_vm_info_data_t vm;
     mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
     if (!task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &size))
-        [rows addObject:@[@"Oyun RAM", [NSString stringWithFormat:@"%.1f GB", vm.phys_footprint / gb]]];
-    [rows addObject:@[@"Oyun GPU belleği", [NSString stringWithFormat:@"%.1f GB", layer.device.currentAllocatedSize / gb]]];
+        [rows addObject:@[(english ? @"Game RAM" : @"Oyun RAM"), [NSString stringWithFormat:@"%.1f GB", vm.phys_footprint / gb]]];
+    [rows addObject:@[(english ? @"Game GPU memory" : @"Oyun GPU belleği"), [NSString stringWithFormat:@"%.1f GB", layer.device.currentAllocatedSize / gb]]];
     struct xsw_usage swap;
     size_t length = sizeof(swap);
     if (!sysctlbyname("vm.swapusage", &swap, &length, NULL, 0))
-        [rows addObject:@[@"Diske taşan RAM", [NSString stringWithFormat:@"%.1f GB", swap.xsu_used / gb]]];
-    [rows addObject:@[@"Çözünürlük", [NSString stringWithFormat:@"%.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height]]];
-    if (up.active) [rows addObject:@[@"Büyütme", [NSString stringWithFormat:@"%.0fx%.0f", up.window.width, up.window.height]]];
-    [rows addObject:@[@"FPS sınırı", fps_limit > 0 ? [NSString stringWithFormat:@"%d", fps_limit] : @"yok"]];
+        [rows addObject:@[(english ? @"Swap used" : @"Diske taşan RAM"), [NSString stringWithFormat:@"%.1f GB", swap.xsu_used / gb]]];
+    [rows addObject:@[(english ? @"Resolution" : @"Çözünürlük"), [NSString stringWithFormat:@"%.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height]]];
+    if (up.active) [rows addObject:@[(english ? @"Upscaled to" : @"Büyütme"), [NSString stringWithFormat:@"%.0fx%.0f", up.window.width, up.window.height]]];
+    [rows addObject:@[(english ? @"FPS limit" : @"FPS sınırı"), fps_limit > 0 ? [NSString stringWithFormat:@"%d", fps_limit] : (english ? @"none" : @"yok")]];
 }
 
 // Son karelerin süresi: çizgi yukarı fırlarsa takılma. Tavan 50 ms, kesik çizgiler 60 ve 30 fps.
@@ -828,7 +829,7 @@ static void show_status(CAMetalLayer *layer) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!box.superlayer) return;
                     NSUInteger columns = mode >= 3 ? 26 : 16;
-                    NSString *title = [NSString stringWithFormat:made > 0 ? @"%.0f FPS (oyun %.0f)" : @"%.0f FPS", made > 0 ? made : fps, fps];
+                    NSString *title = [NSString stringWithFormat:made > 0 ? (english ? @"%.0f FPS (game %.0f)" : @"%.0f FPS (oyun %.0f)") : @"%.0f FPS", made > 0 ? made : fps, fps];
                     if (mode >= 2) {
                         if (mode >= 3) add_details(rows, game, fps, recent.bytes, count);
                         NSMutableString *all = [NSMutableString stringWithString:
@@ -836,6 +837,8 @@ static void show_status(CAMetalLayer *layer) {
                         [all insertString:[@"" stringByPaddingToLength:columns - all.length withString:@" " startingAtIndex:0] atIndex:0];
                         for (NSArray *row in rows) {
                             NSString *key = row[0], *value = row[1];
+                            if (english && [key isEqual:@"En düşük"]) key = @"Lowest";  // log satırı hep aynı dilde kalsın
+                            if (english && [key isEqual:@"Isı"]) key = @"Temp";
                             NSUInteger room = MAX((NSInteger)(columns - value.length), (NSInteger)key.length + 1);
                             [all appendFormat:@"\n%@%@", [key stringByPaddingToLength:room withString:@" " startingAtIndex:0], value];
                         }

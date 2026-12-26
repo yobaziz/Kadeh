@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 URL=https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz
 SHA=476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3
-RUNTIME="$HOME/Library/Application Support/Kadeh/Runtime"
+RUNTIME="${KADEH_RUNTIME:-$HOME/Library/Application Support/Kadeh/Runtime}"
 TARGET="$RUNTIME/wine-dxmt"
 TMP="$(mktemp -d)"
 NEW="$RUNTIME/.wine-dxmt-yeni"
@@ -44,11 +44,16 @@ perl -0777 -i -pe '
 # Asıl DXMT kütüphanesinin adı değişir, köprü onun yerine geçer ve onu yükler.
 REAL="$LIB/x86_64-unix/winemetal-dxmt.so"
 cp "$TMP/dxmt/x86_64-unix/winemetal.so" "$REAL"
-install_name_tool -id @loader_path/winemetal-dxmt.so "$REAL" 2>/dev/null
-codesign --force --sign - "$REAL" 2>/dev/null
-clang -arch x86_64 -mmacosx-version-min=15.0 -O2 -Wall -fvisibility=hidden -dynamiclib \
-    -install_name @rpath/winemetal.so -framework Cocoa -framework IOKit -framework IOSurface -framework Metal -framework MetalFX -framework QuartzCore \
-    -Wl,-reexport_library,"$REAL" -o "$LIB/x86_64-unix/winemetal.so" tools/kopru/kopru.m
+if [ -d hazir ]; then
+    cp hazir/winemetal.so "$LIB/x86_64-unix/winemetal.so"
+    # Uygulama internetten indiyse parçaları da öyle işaretlidir; işaret kalırsa macOS engeller.
+    xattr -d com.apple.quarantine "$LIB/x86_64-unix/winemetal.so" 2>/dev/null || true
+else
+    install_name_tool -id @loader_path/winemetal-dxmt.so "$REAL" 2>/dev/null
+    codesign --force --sign - "$REAL" 2>/dev/null
+    scripts/derle-kopru.sh "$REAL" "$TMP/hazir"
+    cp "$TMP/hazir/winemetal.so" "$LIB/x86_64-unix/winemetal.so"
+fi
 
 rm -rf "$TARGET"
 mv "$NEW" "$TARGET"
