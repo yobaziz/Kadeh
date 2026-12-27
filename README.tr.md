@@ -16,7 +16,7 @@ Kadeh, Windows oyunlarını Apple Silicon Mac'lerde açan küçük bir uygulama.
 
 ## Özellikler
 
-- **Bottle'lar:** birbirinden ayrı Windows ortamları, tek tıkla Steam kurulumu
+- **Bottle'lar:** birbirinden ayrı Windows ortamları, tek tıkla Steam kurulumu. Sağ tıklayıp Çöp Sepeti'ne taşıyabilirsin
 - **Çevirmen seçimi:** her bottle için D3DMetal veya DXMT
 - **MetalFX ile büyütme:** Kalite, Dengeli, Performans
 - **Kare üretme (2 kat):** 60 fps oyunu 120 fps gösterir

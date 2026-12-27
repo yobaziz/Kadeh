@@ -16,7 +16,7 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 
 ## Features
 
-- **Bottles:** separate Windows environments, with one-click Steam setup
+- **Bottles:** separate Windows environments, with one-click Steam setup. Right-click one to move it to the Trash
 - **Translator choice:** D3DMetal or DXMT, per bottle
 - **MetalFX upscaling:** Quality, Balanced and Performance
 - **Frame generation (2×):** shows a 60 fps game at 120 fps

@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var askingName = false
     @State private var newName = ""
     @State private var error: String?
+    @State private var deleting: Bottle?
 
     private var selected: Bottle? { store.bottles.first { $0.name == selection } }
 
@@ -18,6 +19,10 @@ struct ContentView: View {
             List(store.bottles, selection: $selection) { bottle in
                 BottleRow(bottle: bottle, creating: store.creating == bottle.name,
                           busy: store.busy.contains(bottle.name))
+                    .contextMenu {
+                        Button(say("Sil…", "Delete…"), systemImage: "trash", role: .destructive) { deleting = bottle }
+                            .disabled(store.isInUse(bottle))
+                    }
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 200)
             .safeAreaInset(edge: .bottom) {
@@ -56,6 +61,14 @@ struct ContentView: View {
             Button(say("Oluştur", "Create")) { create(newName) }
             Button(say("Vazgeç", "Cancel"), role: .cancel) {}
         }
+        .alert(say("“\(deleting?.name ?? "")” silinsin mi?", "Delete “\(deleting?.name ?? "")”?"),
+               isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { bottle in
+            Button(say("Çöp Sepeti'ne Taşı", "Move to Trash"), role: .destructive) { delete(bottle) }
+            Button(say("Vazgeç", "Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(say("İçindeki bütün oyunlar, oyun kayıtları ve Steam girişi de silinir. Klasör Çöp Sepeti'ne taşınır; diskte yer, sen Çöp Sepeti'ni boşaltınca açılır.",
+                     "All games, saved games and the Steam login inside it are deleted too. The folder is moved to the Trash; disk space is freed when you empty the Trash."))
+        }
         .alert(say("Steam arayüzü çöküyor", "The Steam interface keeps crashing"), isPresented: .init(get: { store.steamTrouble != nil },
                                                         set: { if !$0 { store.steamTrouble = nil } })) {
             Button(say("Tamam", "OK")) {}
@@ -66,6 +79,15 @@ struct ContentView: View {
             Button(say("Tamam", "OK")) {}
         } message: {
             Text(error ?? "")
+        }
+    }
+
+    private func delete(_ bottle: Bottle) {
+        Task {
+            do {
+                try await store.delete(bottle)
+                if selection == bottle.name { selection = nil }
+            } catch { self.error = error.localizedDescription }
         }
     }
 

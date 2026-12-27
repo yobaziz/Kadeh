@@ -69,6 +69,24 @@ struct Wine: Sendable {
         case .d3dMetal: paths.d3dMetalWine.appending(path: "bin/wine")
         }
     }
+    /// Kurulu Wine klasörlerinden sürümü beklenenden farklı olan var mı? Eksik klasör "eski" sayılmaz, o ilk kurulumdur.
+    func isOutdated(expected: String) -> Bool {
+        [paths.wine, paths.dxmtWine, paths.d3dMetalWine].contains { tree in
+            FileManager.default.fileExists(atPath: tree.path) && Self.version(at: tree.appending(path: ".kadeh-surum"), or: "11.16") != expected
+        }
+    }
+
+    /// Sürüm dosyası sonradan eklendi; dosyası olmayan kurulumlar 11.16'dır.
+    static func version(at file: URL, or missing: String) -> String {
+        (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? missing
+    }
+
+    /// Bottle'da açık bir Windows süreci var mı? `-k0` hiçbir şeyi kapatmaz, yalnızca bakar.
+    func isRunning(_ prefix: URL) async throws -> Bool {
+        guard FileManager.default.isExecutableFile(atPath: server.path) else { return false }
+        return try await run(server, ["-k0"], prefix: prefix) == 0
+    }
+
     /// Uygulama güncellenince kendi parçalarımız da yenilensin. Açık oyunlar eski dosyayla sürer (dosya yer değiştirir, üstüne yazılmaz).
     func updateOwnParts(from kit: URL) {
         let unix = "lib/wine/x86_64-unix"

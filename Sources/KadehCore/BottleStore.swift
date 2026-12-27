@@ -17,7 +17,7 @@ public struct Bottle: Identifiable, Hashable, Sendable {
 }
 
 public enum KadehError: LocalizedError, Equatable {
-    case wineMissing, dxmtMissing, d3dMetalMissing, badName, nameTaken, busy, setupFailed(String, Int32)
+    case wineMissing, dxmtMissing, d3dMetalMissing, badName, nameTaken, busy, programsOpen, setupFailed(String, Int32)
     case rosettaMissing, setupDownload, diskFull, installFailed(Int32)
     case steamDownload, steamSetup(Int32), noSteamBackup
 
@@ -34,6 +34,7 @@ public enum KadehError: LocalizedError, Equatable {
         case .steamSetup(let code): say("Steam kurulamadı (kod \(code)). Ayrıntı log dosyasında.", "Steam could not be installed (code \(code)). Details are in the log file.")
         case .noSteamBackup: say("Henüz yedek yok. Steam bir kez sorunsuz açılıp kapandıktan sonra oluşur.", "There is no backup yet. One is made after Steam opens and closes once without trouble.")
         case .busy: say("Önce bu bottle'daki programları kapat.", "Close the programs in this bottle first.")
+        case .programsOpen: say("Önce açık olan Windows programlarını kapat.", "Close the open Windows programs first.")
         case .badName: say("Bu isim kullanılamaz. Boş olamaz, nokta ile başlayamaz, / ve : içeremez.", "This name cannot be used. It cannot be empty, start with a dot, or contain / or :.")
         case .nameTaken: say("Bu isimde bir bottle zaten var.", "A bottle with this name already exists.")
         case .setupFailed(let step, let code): say("Bottle kurulamadı: \(step) adımı \(code) koduyla bitti.", "The bottle could not be set up: step “\(step)” ended with code \(code).")
@@ -71,17 +72,22 @@ public final class BottleStore {
     private static let markers: [(Graphics, String)] = [(.d3dMetal, ".kadeh-d3dmetal"), (.dxmt, ".kadeh-dxmt")]
     private static let optionalStep = "kısayol"
 
-    public init(paths: Paths = .standard) {
+    /// `kit`: uygulamanın içindeki kurulum klasörü. Yoksa (swift run, testler) sürüm kontrolü yapılmaz.
+    public init(paths: Paths = .standard, kit: URL? = BottleStore.setupKit) {
         self.paths = paths
+        self.kit = kit
         wine = Wine(paths: paths)
         refresh()
-        if let kit = Self.setupKit { wine.updateOwnParts(from: kit.appending(path: "hazir")) }
+        // Köprü, Wine'ın sürümüne göre derlenir: eski Wine'a yeni köprü konmaz, önce Wine güncellenir.
+        if let kit, !runtimeOutdated { wine.updateOwnParts(from: kit.appending(path: "hazir")) }
         // Uygulama kapalıyken açık kalmış programları tekrar tanı.
         if wineInstalled { for bottle in bottles where bottle.isReady { watch(bottle) } }
     }
 
-    /// Üç parça da yerinde mi? Değilse kurulum ekranı görünür.
+    /// Üç parça da yerinde ve beklenen sürümde mi? Değilse kurulum ekranı görünür.
     public private(set) var runtimeInstalled = false
+    /// Kurulu ama başka sürüm: kurulum ekranı "Güncelle" der.
+    public private(set) var runtimeOutdated = false
     public var wineInstalled: Bool { FileManager.default.isExecutableFile(atPath: wine.loader.path) }
 
     public func isInstalled(_ graphics: Graphics) -> Bool {
@@ -94,7 +100,9 @@ public final class BottleStore {
     }
 
     public func refresh() {
-        runtimeInstalled = Graphics.allCases.allSatisfy { FileManager.default.isExecutableFile(atPath: wine.loader(for: $0).path) }
+        let expected = kit.map { Wine.version(at: $0.appending(path: "scripts/surum.txt"), or: "11.16") }
+        runtimeOutdated = expected.map(wine.isOutdated) ?? false
+        runtimeInstalled = !runtimeOutdated && Graphics.allCases.allSatisfy { FileManager.default.isExecutableFile(atPath: wine.loader(for: $0).path) }
         let found = (try? FileManager.default.contentsOfDirectory(
             at: paths.bottles, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
         bottles = found
@@ -219,13 +227,19 @@ public final class BottleStore {
     /// Üç indirmenin toplam boyu.
     private static let setupBytes = 193_568_360.0 + 35_092_578 + 239_200_808
     /// Uygulamanın içindeki kurulum betikleri ve hazır parçalar (bkz. scripts/build.sh).
-    private static let setupKit = Bundle.main.resourceURL?.appending(path: "kurulum")
+    public static let setupKit = Bundle.main.resourceURL?.appending(path: "kurulum")
+    @ObservationIgnored private let kit: URL?
 
     /// Wine, DXMT ve D3DMetal'i kendi adreslerinden indirip kurar (scripts/kur.sh).
     public func installRuntime() async throws {
-        guard setupProgress == nil, let kit = Self.setupKit else { return }
+        guard setupProgress == nil, let kit else { return }
         setupProgress = 0
         defer { setupProgress = nil; setupProcess = nil; refresh() }
+        // Açık programın altından Wine değişmesin.
+        for bottle in bottles {
+            let running = try await wine.isRunning(bottle.url)
+            if running || isInUse(bottle) { throw KadehError.programsOpen }
+        }
         let runtime = paths.wine.deletingLastPathComponent()
         let log = try FileHandle(forWritingTo: newLog(named: "kurulum"))
         let process = Process()
@@ -364,6 +378,26 @@ public final class BottleStore {
     private func addToRegistry(_ key: String, _ name: String, _ type: String, _ value: String, in bottle: Bottle, log: URL?) async throws {
         let code = try await wine.run(wine.loader, ["reg", "add", key, "/v", name, "/t", type, "/d", value, "/f"], prefix: bottle.url, log: log)
         guard code == 0 else { throw KadehError.steamSetup(code) }
+    }
+
+    /// Bottle'ı içindeki oyunlarla birlikte Çöp Sepeti'ne taşır; kalıcı silmez. Bottle açıksa hata verir.
+    /// Dönen adres, klasörün Çöp Sepeti'ndeki yeridir.
+    @discardableResult
+    public func delete(_ bottle: Bottle) async throws -> URL? {
+        // `busy` birkaç yüz ms geriden gelebilir; Wine'ın kendisine de sor.
+        let running = try await wine.isRunning(bottle.url)
+        guard !running, !isInUse(bottle) else { throw KadehError.busy }
+        defer { refresh() }
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: bottle.url, resultingItemURL: &trashed)
+        runs.removeAll { $0.bottle == bottle.name }
+        if steamTrouble == bottle.name { steamTrouble = nil }
+        return trashed as URL?
+    }
+
+    /// Açık, kuruluyor ya da içine Steam kuruluyor.
+    public func isInUse(_ bottle: Bottle) -> Bool {
+        busy.contains(bottle.name) || creating == bottle.name || installingSteam == bottle.name
     }
 
     /// Bottle içindeki bütün Windows programlarını kapatır.

@@ -4,7 +4,7 @@ Apple Silicon Mac için küçük, CrossOver benzeri bir SwiftUI uygulaması.
 Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi çakışırsa stabiliteyi seç.
 
 ## Komutlar
-- `scripts/setup-wine.sh` – Wine Staging 11.16'yı indirir ve kurar (bir kez)
+- `scripts/setup-wine.sh` – Wine Staging 11.16'yı indirir ve kurar; başka sürüm kuruluysa yenisiyle değiştirir
 - `scripts/setup-dxmt.sh` – DXMT 0.81'i indirir, köprüyü derler, ikinci Wine kopyasını hazırlar (kopru.m değişince de çalıştır)
 - `scripts/setup-d3dmetal.sh` – isteğe bağlı: D3DMetal'li kopya (setup-dxmt.sh'den **sonra**; kopru.m, tools/d3dmetal veya wine-dxmt değişince de çalıştır)
 - `scripts/build.sh` – `build/Kadeh.app` oluşturur (`scripts/build.sh <yol>` başka yere)
@@ -36,6 +36,10 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 
 ### İlk kurulum, dil, görünüm
 - Üç Wine klasöründen biri eksikse `SetupView` görünür. `scripts/kur.sh` üçünü kendi adreslerinden indirir (SHA-256 kontrollü, yarıda kalırsa sürer) ve kurar. Bu üçü uygulamaya **konmaz**.
+- **Sürüm:** beklenen sürüm `scripts/surum.txt`, kurulu olan her Wine klasöründe `.kadeh-surum` (yoksa 11.16 sayılır; DXMT ve D3DMetal kopyaları dosyayı `wine`'dan alır). Farklıysa köprü yenilenmez, `SetupView` "Güncelle" der, `kur.sh` yalnız sürümü tutmayan klasörleri yeniler. Açık Windows programı varken güncelleme başlamaz.
+- Wine değişince: `surum.txt` + `setup-wine.sh` içindeki URL ve SHA. Yalnız DXMT ya da D3DMetal değişince `surum.txt`'ye ek koy: `11.16-2`. Bottle'lara Kadeh dokunmaz ama yeni Wine, bottle'ı ilk açılışta kendisi günceller.
+- **Bottle silme:** sağ tık → "Sil…" → onay → Çöp Sepeti (`trashItem`), kalıcı silme yok. Açıklık hem `busy`'den hem `wineserver -k0`'dan (0: açık, hiçbir şeyi kapatmaz) anlaşılır.
+- Testler koşarken başka pencere açma: `dxmtSwitch` penceresinin öne gelmesini bekler.
 - Kullanıcının Mac'inde derleyici yoktur: `build.sh` kendi parçalarımızı (`derle-kopru.sh`) `Contents/Resources/kurulum/hazir` içine koyar. Kurulum betikleri orada `hazir` varsa onu kullanır, yoksa derler.
 - Uygulama açılırken kurulu parçalar içindekinden farklıysa yeniler (`updateOwnParts`). Kopru.m değişince betikleri yeniden çalıştırmak gerekmez, `build.sh` + açmak yeter.
 - İnternetten inen uygulamanın dosyaları karantina işaretlidir; `cp -X` bunu **silmez**, betikler `xattr -d` kullanır.

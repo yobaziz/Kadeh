@@ -14,7 +14,7 @@ cp -R scripts/tr.lproj "$APP/Contents/Resources/"  # izin açıklamalarının T�
 # "Kurulumu Başlat" için: kurulum betikleri ve derlenmiş parçalarımız. Wine, DXMT ve D3DMetal burada yoktur.
 SETUP="$APP/Contents/Resources/kurulum"
 mkdir -p "$SETUP/scripts" "$SETUP/tools/d3dmetal"
-cp scripts/{kur,setup-wine,setup-dxmt,setup-d3dmetal}.sh "$SETUP/scripts/"
+cp scripts/{kur,setup-wine,setup-dxmt,setup-d3dmetal}.sh scripts/surum.txt "$SETUP/scripts/"
 cp tools/d3dmetal/yama.pl "$SETUP/tools/d3dmetal/"
 scripts/derle-kopru.sh "$HOME/Library/Application Support/Kadeh/Runtime/wine-dxmt/lib/wine/x86_64-unix/winemetal-dxmt.so" "$SETUP/hazir"
 # Kimlik her derlemede aynı kalsın; yoksa macOS verilen izinleri unutur ve yeniden sorar.
