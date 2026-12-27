@@ -88,7 +88,7 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - 64 bit oyunlar D3DMetal, 32 bit oyunlar DXMT kullanır. Steam arayüzü (başka sürecin penceresi) D3DMetal ile çizemez: `steamwebhelper.exe` klasörüne DXMT kopyası konur, AppDefaults ile `native,builtin`. DXMT seçilince kopya kaldırılır.
 - İlk açılış yavaş olabilir: Rosetta yeni dosyaları bir kez çevirir.
 
-### Büyütme (Tam / Kapalı / Kalite / Dengeli / Performans)
+### Büyütme (Kapalı / Kalite / Dengeli / Performans)
 - Oyun ekranı küçük sanır, küçük çizer; köprü son kareyi MetalFX (spatial) ile pencere boyuna büyütür. Hedef yükseklik ekranın %83 / %67 / %53'ü; Mac'in kip listesinden aynı biçimdeki en yakını seçilir (1080p'de 900p, 720p, 576p). Yazılar ve menüler de küçük çizilip büyür.
 - Yalnızca D3DMetal + 64 bit. Ayarı `kadeh.dll` uygular: oyunun ilk komutundan önce `EmulateModeset=Y` yazar (Wine'ın kendi özelliği, Mac'in gerçek kipi değişmez) ve ekran kipini `CDS_FULLSCREEN` ile küçültür. Oyun kapanınca, çökse bile, Wine eski hâline döndürür (denendi). Oyun açıkken değişmez, yeniden açmak gerekir.
 - Atlanan programlar: konsol programları, `C:\windows`, Steam'in kendisi (steamapps/common dışı), adında "crash" geçenler.
@@ -99,19 +99,22 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 
 ### İki ekran (27.12.2026: Mac 1470x956 2x 60 Hz, LG 1920x1080 1x 120 Hz)
 - Ekran bilgisi oyun penceresinin **bulunduğu** ekrandan okunur (`read_screen`), pencere taşınınca AppKit haber verir. Ana ekrana (`CGMainDisplayID`) bakma: Mac ekranında kare üretme 120 Hz sanılıp bozuluyordu.
-- `RetinaMode` kapalı kalır. Oyun nokta boyunda (1470x956) ya da daha küçük çizer, MetalFX panelin asıl pikseline (2560x1664) büyütür. macOS'un 2940x1912'sine büyütmek %11, panel boyu %7 yavaşlatıyor (53,5 / 56 / 60 fps; 45 sınırında GPU %49 / %47 / %40). Harici ekranda fark yok (67 / 67).
-- **Tam** (`Upscaling.full`, 4): RetinaMode'suz tam çözünürlük. `kadeh.dll` ekran kipini 2560x1664 gösterir, Wine pencereyi kendisi sığdırır. Harici 1080p'de "Kapalı" ile aynı.
-- Kip listesini Wine'ın masaüstü süreci (`explorer.exe`) çıkarır; `EmulateModeset=Y` ile açılırsa büyük kipler silinir ve Tam çalışmaz. `kadeh.dll` ona `AppDefaults\explorer.exe` altında `N` yazar.
-- **Monitör takılıp çıkınca:** Wine 11.16 eski ekranın kaydını (`HKCC\System\CurrentControlSet\Control\Video`) silmez. Steam açıkken monitör takılırsa iki ekran da 1470x956 görünüyor, Tam ve kare üretme çalışmıyordu; açık oyuna "WinDisc" adlı, kipi olmayan ekran gösterilince D3DMetal çöküyordu (3/3). `explorer.exe` içindeki `watch_screens` macOS'u dinler ve değişiklikten **hemen önce** kaydı siler (sonra silmek yetmiyor, 0,4 saniyelik boşluk da çökertiyor). Oyun açıkken ekran değişirse oyun o oturumda büyütmesiz sürebilir; yeniden açınca düzelir.
+- `RetinaMode` kapalı kalır. Mac ekranında oyunun gördüğü boyu `kadeh.dll` ekran kipiyle verir; macOS'un 2940x1912'sine değil panelin asıl pikseline (2560x1664) çizilir/büyütülür.
+- **Büyütme oranları ekranın gerçek pikseline göredir ve her ekranda kendisi seçilir** (`choose_mode`): Kapalı = tam çözünürlük. Mac: 2560x1664 / 2048x1332 / 1710x1112 / 1280x832; 1080p: 1920x1080 / 1600x900 / 1280x720 / 1024x576. Ayrı bir "Tam" seçeneği yok (kullanıcı istemedi, kafa karıştırıyordu). Arayüzde ekran ekran açıklama yok; boylar göstergede "Çizim" ve "Ekran" satırlarında.
+- Bir ekranın kipi değişince Wine öbürünün büyük kiplerini listeden düşürür: önce hepsi seçilir, büyüyen ekranlar ilk uygulanır.
+- Kip listesini Wine'ın masaüstü süreci (`explorer.exe`) çıkarır; `EmulateModeset=Y` ile açılırsa büyük kipler silinir ve tam çözünürlük çalışmaz. `kadeh.dll` ona `AppDefaults\explorer.exe` altında `N` yazar.
+- **Monitör takılıp çıkınca:** Wine 11.16 eski ekranın kaydını (`HKCC\System\CurrentControlSet\Control\Video`) silmez. Steam açıkken monitör takılırsa iki ekran da 1470x956 görünüyor, tam çözünürlük ve kare üretme çalışmıyordu; açık oyuna "WinDisc" adlı, kipi olmayan ekran gösterilince D3DMetal çöküyordu (3/3). `explorer.exe` içindeki `watch_screens` macOS'u dinler ve değişiklikten **hemen önce** kaydı siler (sonra silmek yetmiyor, 0,4 saniyelik boşluk da çökertiyor). Oyun açıkken ekran değişirse oyun o oturumda büyütmesiz sürebilir; yeniden açınca düzelir.
 - Ekran çıkarmayı kablosuz denemek: `CGConfigureDisplayMirrorOfDisplay(..., .forAppOnly)`, program kapanınca eski düzen döner. Apple'ın D3DMetal dosyasını değiştirme; düzeltme Wine/köprü tarafında yapılır.
 - `kadeh.dll` bütün ekranları küçültür, yalnız ana ekranı değil. Yan etkisi eskisi gibi: oyun açıkken öbür Windows pencereleri (Steam) büyür/küçülür, oyun kapanınca aynen eski yerine döner.
 - Deneme: `tools/ekran/ekran.exe <saniye> <ekran> [yük] [tasi]`. Tıklama denemesi `tools/fare/fare.m`; iki ekran ve bütün kiplerde sapma en çok 1 piksel.
 - Ağır oyunun ilk karesi 1 saniyeyi aşınca Mac boş kare vermez (nil), D3DMetal bunu ölümcül sayar ve oyun donar ("Failed to get drawable for HWND"). `patient_drawable` 15 saniyeye kadar yeniden ister: 20'de 3 donma -> 27'de 0.
 
 ### Kare üretme (Kapalı / 2 kat)
-- **60 Hz ekranda 45 -> 60** (`runResampled`): her yenilenme için ara nokta (1/4, 2/4, 3/4) üretilir. 1/4 ve 3/4 noktaları 2/4'ün iki katı sürer; bu yüzden yalnız 1,2 milyon piksele kadar (büyütme açıkken). Daha büyükte 30 -> 60. Ölçüm: 133/133 ve 253/254 kare tam zamanında, gecikme ~68 ms (30 -> 60'ta ~50).
-- Hesap `tools/kopru/ekran-hesap.h` içinde, arayüz yazısının aynısı `Screen.swift`'te; biri değişirse öbürü de (test bakar).
-- Yalnızca D3DMetal + 64 bit, 8 ya da 10 bit renk (Deep Rock Galactic 10 bit kullanır), en çok 1920x1080. Olmuyorsa sayaçta "renk" ya da "büyük" yazar. Oyun açıkken de değişir. Hazırlanamazsa (macOS 26 öncesi, yardımcı açılmadı) oyun normal sürer.
+- **60 Hz ekranda 45 -> 60** (`runResampled`), her çözünürlükte: her yenilenme için ara nokta (1/4, 2/4, 3/4) üretilir. 1/4 ve 3/4 noktaları 2/4'ün iki katı sürer.
+- **Büyük karede ara kare** (`keskin.h`): Apple'ın parçası en çok 1920x1080 alır ve büyüdükçe yetişmez. Hareket en çok 1280x832 kadar bir karede hesaplatılır (`motion_size`), ince ayrıntı oyunun iki büyük karesinden harekete göre kaydırılıp geri konur. Netlik %45 -> %85-100, ekran kartı ~2,3 ms. Ölçüm: Aviassembly Mac 2560x1664 45 -> 60 (199/199 zamanında, 49 ms); harici 1080p 40 -> 80 yerine 59 -> 118.
+- Üretmek ve göstermek ayrı sıralarda (`painter`): boş ekran karesi beklemek 25 ms'yi bulup oyunu 45 yerine 36'da tutuyordu.
+- Hesap `tools/kopru/ekran-hesap.h` içinde (`ScreenTests.swift` derleyip dener).
+- Yalnızca D3DMetal + 64 bit, 8 ya da 10 bit renk (Deep Rock Galactic 10 bit kullanır); başka renk biçiminde kayda "kare uretme yok" yazar. Oyun açıkken de değişir. Hazırlanamazsa (macOS 26 öncesi, yardımcı açılmadı) oyun normal sürer.
 - Ara kareyi Apple'ın `VTLowLatencyFrameInterpolation` parçası üretir. Rosetta altında "not supported" der; bu yüzden `tools/kare` (kadeh-kare, arm64) ayrı programdır, köprüyle soket + ortak IOSurface üzerinden konuşur, oyun kapanınca biter. Ortamı temiz verilir (DYLD_* geçerse açılmaz).
 - Süre: 720p ~4 ms, 900p ~12, 1080p ~14; oyun ekran kartını %100 doldururken 5 / 13 / 17 ms ve oyunun fps'i düşmedi. Bu yüzden Büyütme Dengeli/Performans ile önerilir.
 - MetalFX'in kendi ara kare üreticisi kullanılmadı: oyundan derinlik ve hareket bilgisi ister, genel yoldan alınamaz.

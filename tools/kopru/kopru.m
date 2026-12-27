@@ -152,8 +152,8 @@ static void release_win_data(struct win_data *data) { free(data); }
 
 // EmulateModeset açıkken oyun ekranı küçük sanır, Mac penceresi ise gerçek boydadır (bkz. Kadeh'in "Büyütme" ayarı).
 // Çizim alanı pencerenin Windows'a görünen içinden (frame) gerçek içine aynı oranla taşınır.
-static _Atomic int upscale;  // 0 kapalı, 1-3 büyütme, 4 tam çözünürlük (bkz. read_settings)
-enum { kFullResolution = 4 };
+static _Atomic int upscale;  // 0 kapalı (ekranın tam çözünürlüğü), 1-3 büyütme (bkz. read_settings)
+static BOOL is_d3dmetal(void);
 
 static BOOL attach(NSView *view, void *root, Rect32 frame, Rect32 client) {
     for (NSWindow *window in NSApp.windows) {
@@ -162,7 +162,7 @@ static BOOL attach(NSView *view, void *root, Rect32 frame, Rect32 client) {
         NSRect content = [window contentRectForFrameRect:window.frame];
         // frame: çizilen pencerenin kök pencere içindeki yeri; right/bottom kök pencerenin içi.
         CGFloat wide = content.size.width * scale / MAX(frame.right, 1), high = content.size.height * scale / MAX(frame.bottom, 1);
-        CGFloat zoom = MIN(wide, high) > 1.05 || (upscale == kFullResolution && MAX(wide, high) < 0.95) ? MIN(wide, high) : 1;
+        CGFloat zoom = MIN(wide, high) > 1.05 || (is_d3dmetal() && MAX(wide, high) < 0.95) ? MIN(wide, high) : 1;
         view.frame = NSMakeRect(frame.left * zoom / scale, frame.top * zoom / scale, client.right * zoom / scale, client.bottom * zoom / scale);
         // Oran küsuratlıdır; kenarda ince siyah çizgi kalmasın.
         NSRect inside = window.contentView.bounds;
@@ -427,11 +427,10 @@ static struct { double times[1000]; int count, fresh; double last, since; } fram
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
-// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-4> <kare üretme 0-1> <dil: 0 Türkçe, 1 İngilizce>". Saniyede bir okunur, oyun açıkken de değişir.
+// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3> <kare üretme 0-1> <dil: 0 Türkçe, 1 İngilizce>". Saniyede bir okunur, oyun açıkken de değişir.
 static const char *settings_file;
 static _Atomic int overlay, fps_limit, generate, english;
 static _Atomic BOOL generating;  // ara kareler gerçekten gösteriliyor
-static _Atomic double game_pixels;  // kare üretirken oyunun çizdiği kare kaç piksel
 
 #include "ekran-hesap.h"
 #include "kare.h"
@@ -451,7 +450,7 @@ static void read_settings(void) {
     if (fscanf(file, "%d %d %d %d %d", &shown, &limit, &mode, &frame, &language) >= 4) {
         overlay = shown;
         fps_limit = limit;
-        upscale = mode;
+        upscale = mode >= 1 && mode <= 3 ? mode : 0;
         english = language;
         generate = frame && is_d3dmetal();
     }
@@ -462,7 +461,7 @@ static void read_settings(void) {
 static void wait_for_turn(void) {
     static double turn;
     // Kare üretirken oyun, ekranın gösterebileceğinden fazlasını çizmesin: kareler düzensizleşir.
-    double limit = applied_limit(screen_hz, fps_limit, generating, game_pixels);
+    double limit = applied_limit(screen_hz, fps_limit, generating);
     if (generating && queue_full) limit *= 0.98;
     // 45 -> 60'ta kare hiç eksilmemeli; iki saat arasındaki fark böyle sürekli düzeltilir.
     else if (generating && needs_resampling(screen_hz, limit)) limit *= 1.01;
@@ -520,7 +519,7 @@ static CGSize (*get_size)(CAMetalLayer *, SEL);
 static void (*set_size)(CAMetalLayer *, SEL, CGSize);
 static struct {
     CAMetalLayer *layer;  // yalnızca kimlik; sahiplenilmez
-    CGSize game, window;  // oyunun istediği boy, büyütülen boy
+    CGSize game, window, screen;  // oyunun istediği boy, büyütülen boy, pencerenin gerçek pikseli
     MTLPixelFormat format;
     id<MTLFXSpatialScaler> scaler;
     id<MTLTexture> small[3], large;
@@ -576,9 +575,10 @@ static id scaled_drawable(CAMetalLayer *layer, SEL name) {
         up.layer = layer;
     }
     // Wine nokta sayar; Retina ekranda büyütme gerçek piksele kadar gider (oyunun boyu değişmez).
-    BOOL scales = upscale > 0 && upscale != kFullResolution;
+    BOOL scales = upscale > 0;
     CGFloat scale = MAX(panel_scale, layer.contentsScale);
-    CGSize game = up.game, window = {round(layer.bounds.size.width * scale), round(layer.bounds.size.height * scale)};
+    CGSize game = up.game, window = {floor(layer.bounds.size.width * scale + 0.1), floor(layer.bounds.size.height * scale + 0.1)};
+    up.screen = window;
     BOOL smaller = game.width >= 320 && window.width > game.width * 1.05 && window.height > game.height * 1.05;
     KadehFrames *maker = current_frames(layer, game, scales && smaller ? window : game, generate && drawable_class);
     generating = maker != nil;
@@ -811,7 +811,7 @@ static NSString *temperature(void) {
 
 // Seçilen değil, oyuna gerçekten uygulanan sınır.
 static NSString *limit_text(void) {
-    double limit = applied_limit(screen_hz, fps_limit, generating, game_pixels);
+    double limit = applied_limit(screen_hz, fps_limit, generating);
     if (limit <= 0) return english ? @"none" : @"yok";
     BOOL ours = generating && limit != fps_limit;
     return [NSString stringWithFormat:@"%.0f%@", limit, !ours ? @"" : english ? @" (frame gen)" : @" (ara kare)"];
@@ -842,8 +842,6 @@ static void add_details(NSMutableArray *rows, CAMetalLayer *layer, double fps, c
     size_t length = sizeof(swap);
     if (!sysctlbyname("vm.swapusage", &swap, &length, NULL, 0))
         [rows addObject:@[(english ? @"Swap used" : @"Diske taşan RAM"), [NSString stringWithFormat:@"%.1f GB", swap.xsu_used / gb]]];
-    [rows addObject:@[(english ? @"Resolution" : @"Çözünürlük"), [NSString stringWithFormat:@"%.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height]]];
-    if (up.active) [rows addObject:@[(english ? @"Upscaled to" : @"Büyütme"), [NSString stringWithFormat:@"%.0fx%.0f", up.window.width, up.window.height]]];
     [rows addObject:@[(english ? @"FPS limit" : @"FPS sınırı"), limit_text()]];
 }
 
@@ -905,7 +903,10 @@ static void show_status(CAMetalLayer *layer) {
                 NSMutableArray *rows = [NSMutableArray arrayWithArray:
                     @[@[@"FPS", made > 0 ? [NSString stringWithFormat:@"%.0f>%.0f", fps, made] : [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
                       @[@"CPU", cpu_use()], @[@"GPU", gpu_use()], @[@"RAM", ram_use()], @[@"Isı", temperature()]]];
-                if (refused) [rows addObject:@[(english ? @"Frame gen" : @"Ara kare"), refused == 1 ? (english ? @"color" : @"renk") : (english ? @"too big" : @"büyük")]];
+                if (up.screen.width > 0) {
+                    [rows addObject:@[(english ? @"Render" : @"Çizim"), [NSString stringWithFormat:@"%.0fx%.0f", up.game.width, up.game.height]]];
+                    [rows addObject:@[(english ? @"Output" : @"Ekran"), [NSString stringWithFormat:@"%.0fx%.0f", up.screen.width, up.screen.height]]];
+                }
                 NSMutableString *line = [NSMutableString stringWithString:name];
                 for (NSArray *row in rows) [line appendFormat:@" | %@ %@", row[0], row[1]];
                 fprintf(stderr, "info:  gosterge: %s\n", line.UTF8String);  // sonradan kıyaslamak için

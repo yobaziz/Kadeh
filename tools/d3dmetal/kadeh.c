@@ -4,7 +4,7 @@
 // 1. Oyun, D3DMetal'in Mac kodunu doğrudan çağırır. İki dünya gs yazmacını farklı kullanır. Bu Wine kopyasında gs hep
 //    Mac'in değerinde kalır; oyunun kodu Rosetta'ya tanıtılınca onun gs erişimlerini Rosetta Windows'a göre çevirir.
 // 2. D3DMetal'in Windows dosyaları Wine 7'nin __wine_unix_call fonksiyonunu ister; Wine 11'de yerine bir işaretçi var.
-// 3. Kadeh'te "Büyütme" açıksa oyun başlamadan hemen önce ekranı ona küçük gösterir (tools/kopru küçük kareyi büyütür).
+// 3. Oyun başlamadan hemen önce ekranı ona gerçek pikselinde ya da "Büyütme" kadar küçük gösterir (kareyi tools/kopru büyütür).
 // 4. Bir monitör takılıp çıkınca Wine'ın eskimiş ekran kaydını yeniletir (yalnızca masaüstü süreci explorer.exe'de).
 #include <windows.h>
 #include <winternl.h>
@@ -159,7 +159,7 @@ static BOOL emulate_modes(void) {
 }
 
 // Ekran kiplerinin listesini masaüstü süreci (explorer.exe) çıkarır. Aynı ayarla açılırsa Mac'te görünenden büyük kipleri
-// listeye almaz ve "Tam" çalışmaz; ayar ona özel kapatılır.
+// listeye almaz ve tam çözünürlük çalışmaz; ayar ona özel kapatılır.
 static void keep_real_modes(void) {
     static const WCHAR *const path[] = {L"Software\\Wine\\AppDefaults", L"explorer.exe", L"X11 Driver", NULL};
     write_emulate(path, L"N");
@@ -172,27 +172,29 @@ typedef BOOL (WINAPI *list_modes_t)(const WCHAR *, DWORD, DEVMODEW *);
 typedef BOOL (WINAPI *list_screens_t)(const WCHAR *, DWORD, DISPLAY_DEVICEW *, DWORD);
 typedef LONG (WINAPI *change_mode_t)(const WCHAR *, DEVMODEW *, HWND, DWORD, void *);
 
-// Ekranın kiplerinden, asıl boyun screen_percent kadarına en uygun olanı seçer.
-static void resize_screen(const WCHAR *screen, list_modes_t list, change_mode_t change) {
+// Ekranın kiplerinden, gerçek pikselinin screen_percent kadarına en uygun olanı seçer. Wine Retina ekranı yarı boyda sayar
+// (1470x956); gerçeği, listedeki aynı biçimli en büyük kiptir (2560x1664, en çok iki katı). Öbür ekranlarda ikisi aynıdır.
+static DEVMODEW choose_mode(const WCHAR *screen, list_modes_t list, BOOL *larger) {
     DEVMODEW full = {0}, best = {0}, mode = {.dmSize = sizeof(mode)};
-    // Kayıtlı kip: başka bir oyun ekranı şu an küçük gösteriyor olsa bile asıl boy
+    // Kayıtlı kip: başka bir oyun ekranı şu an farklı gösteriyor olsa bile asıl boy
     full.dmSize = sizeof(full);
-    if (!list(screen, ENUM_REGISTRY_SETTINGS, &full) || !full.dmPelsHeight) return;
-    // Tam çözünürlük: Wine Retina ekranı yarı boyda sayar; oyuna panelin asıl boyu gösterilir. Öbür ekranlarda daha büyüğü yoktur.
-    BOOL larger = screen_percent > 100;
-    int target = full.dmPelsHeight * screen_percent / 100, closest = 1 << 30;
-    for (DWORD i = 0; list(screen, i, &mode); i++) {
-        // Aynı biçimde (16:9 gibi) ve gerçekten küçük (ya da büyük) olanlardan hedefe en yakını
-        int skew = (int)(mode.dmPelsWidth * full.dmPelsHeight) - (int)(mode.dmPelsHeight * full.dmPelsWidth);
-        int distance = (int)mode.dmPelsHeight - target;
-        if (skew < 0) skew = -skew;
-        if (larger ? distance > 0 || mode.dmPelsHeight <= full.dmPelsHeight : mode.dmPelsHeight >= full.dmPelsHeight) continue;
-        if (distance < 0) distance = -distance;
-        if (skew > (int)(full.dmPelsWidth * full.dmPelsHeight / 100)) continue;
-        if (distance < closest || (distance == closest && mode.dmDisplayFrequency > best.dmDisplayFrequency)) closest = distance, best = mode;
+    if (!list(screen, ENUM_REGISTRY_SETTINGS, &full) || !full.dmPelsHeight) return best;
+    int panel = full.dmPelsHeight;
+    for (int pass = 0, closest = 1 << 30; pass < 2; pass++) {
+        for (DWORD i = 0; list(screen, i, &mode); i++) {
+            int height = mode.dmPelsHeight, skew = (int)(mode.dmPelsWidth * full.dmPelsHeight) - (int)(height * full.dmPelsWidth);
+            if (skew < 0) skew = -skew;
+            if (skew > (int)(full.dmPelsWidth * full.dmPelsHeight / 100) || height > (int)full.dmPelsHeight * 2) continue;
+            if (!pass) { if (height > panel) panel = height; continue; }
+            int distance = height - panel * screen_percent / 100;
+            if (distance < 0) distance = -distance;
+            if (screen_percent < 100 && height >= panel) continue;
+            if (distance < closest || (distance == closest && mode.dmDisplayFrequency > best.dmDisplayFrequency)) closest = distance, best = mode;
+        }
     }
-    // CDS_FULLSCREEN: program kapanınca Wine eski hâline kendisi döndürür.
-    if (best.dmPelsWidth) change(screen, &best, NULL, CDS_FULLSCREEN, NULL);
+    if (best.dmPelsHeight == full.dmPelsHeight) best.dmPelsWidth = 0;  // değişiklik gerekmiyor
+    *larger = best.dmPelsHeight > full.dmPelsHeight;
+    return best;
 }
 
 // Oyun hangi ekranda açılacak ya da nereye taşınacak bilinmez: hepsi ayarlanır.
@@ -207,9 +209,20 @@ static void resize_screens(void) {
     RtlInitUnicodeString(&name, dll);
     if (LdrLoadDll(NULL, 0, &name, &user32) || LdrGetProcedureAddress(user32, &a, 0, (void **)&list) ||
         LdrGetProcedureAddress(user32, &b, 0, (void **)&change) || LdrGetProcedureAddress(user32, &c, 0, (void **)&screens)) return;
-    DISPLAY_DEVICEW screen = {.cb = sizeof(screen)};
-    for (DWORD i = 0; i < 8 && screens(NULL, i, &screen, 0); i++)
-        if (screen.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) resize_screen(screen.DeviceName, list, change);
+    // Bir ekran değişince Wine öbürünün büyük kiplerini listeden düşürür: önce hepsi seçilir, sonra ilk büyüyenler uygulanır.
+    enum { kMost = 8 };
+    static DISPLAY_DEVICEW screen[kMost];
+    static DEVMODEW best[kMost];
+    static BOOL larger[kMost];
+    for (DWORD i = 0; i < kMost; i++) {
+        screen[i].cb = sizeof(screen[i]);
+        if (!screens(NULL, i, &screen[i], 0)) break;
+        if (screen[i].StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) best[i] = choose_mode(screen[i].DeviceName, list, &larger[i]);
+    }
+    // CDS_FULLSCREEN: program kapanınca Wine eski hâline kendisi döndürür.
+    for (int first = 1; first >= 0; first--)
+        for (DWORD i = 0; i < kMost; i++)
+            if (best[i].dmPelsWidth && larger[i] == first) change(screen[i].DeviceName, &best[i], NULL, CDS_FULLSCREEN, NULL);
 }
 
 // Programın ilk komutunun yerine geçer: ekranı ayarlar, asıl komutu geri koyar ve programı başlatır.

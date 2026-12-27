@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include "../kare/kare-ortak.h"
+#include "keskin.h"
 
 static _Atomic BOOL queue_full;  // kareler ekranın önünde birikiyor: oyunu kıl payı yavaşlat (bkz. wait_for_turn)
 static _Atomic int frames_shown;  // ekrana giden kareler, gösterge için
@@ -13,13 +14,17 @@ static _Atomic int frames_shown;  // ekrana giden kareler, gösterge için
 @interface KadehFrames : NSObject {
 @public
     CAMetalLayer *layer;
-    CGSize game, window;
+    CGSize game, window, motion;  // motion: hareketin hesaplandığı boy; game'den küçükse ayrıntı geri konur (keskin.h)
     MTLPixelFormat format;
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     id<MTLTexture> slots[kSourceCount], luma[kSourceCount], chroma[kSourceCount];
     id<MTLTexture> middle_luma[kMiddleCount], middle_chroma[kMiddleCount], middle, large;
-    id<MTLRenderPipelineState> to_luma, to_chroma, to_rgb;
+    id<MTLRenderPipelineState> to_luma, to_chroma, to_rgb, seek, sharpen;
+    id<MTLTexture> moves[4];  // hareket haritası, kabadan inceye
+    struct kare_job drawing;  // gösterilen ara kare hangi karelerden üretildi
+    dispatch_queue_t painter; // 45 -> 60: göstermek, bir sonraki kareyi üretmeyi bekletmesin
+    dispatch_semaphore_t room;
     id<MTLFXSpatialScaler> scaler;
     int helper;
     pid_t child;
@@ -58,15 +63,16 @@ static MTLPixelFormat raw_format(MTLPixelFormat format) {
     return format == MTLPixelFormatBGRA8Unorm_sRGB ? MTLPixelFormatBGRA8Unorm : format == MTLPixelFormatRGBA8Unorm_sRGB ? MTLPixelFormatRGBA8Unorm : format;
 }
 
-static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> how, id<MTLTexture> target, id<MTLTexture> a, id<MTLTexture> b) {
+static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> how, id<MTLTexture> target,
+                      NSArray *inputs, const struct phase *phase) {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = target;
     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> draw = [commands renderCommandEncoderWithDescriptor:pass];
     [draw setRenderPipelineState:how];
-    [draw setFragmentTexture:a atIndex:0];
-    [draw setFragmentTexture:b atIndex:1];
+    for (NSUInteger i = 0; i < inputs.count; i++) [draw setFragmentTexture:inputs[i] atIndex:i];
+    if (phase) [draw setFragmentBytes:phase length:sizeof *phase atIndex:0];
     [draw drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [draw endEncoding];
 }
@@ -114,8 +120,8 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     posix_spawnattr_setsigdefault(&how, &all);
     posix_spawnattr_setflags(&how, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
     char width[16], height[16];
-    snprintf(width, sizeof width, "%.0f", game.width);
-    snprintf(height, sizeof height, "%.0f", game.height);
+    snprintf(width, sizeof width, "%.0f", motion.width);
+    snprintf(height, sizeof height, "%.0f", motion.height);
     char *arguments[] = {"kadeh-kare", width, height, NULL};
     // Wine'ın ve oyunun ortam ayarları Mac programını bozabilir: yalnızca gerekeni ver.
     char home[1024], temporary[1024];
@@ -143,11 +149,24 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
         if (!(middle_luma[i] = [self plane:0 of:hello.middle[i]]) || !(middle_chroma[i] = [self plane:1 of:hello.middle[i]])) return NO;
 
     NSError *error = nil;
-    id<MTLLibrary> library = [[device newLibraryWithSource:kShaders options:nil error:&error] autorelease];
+    id<MTLLibrary> library = [[device newLibraryWithSource:[kShaders stringByAppendingString:kSharpShaders] options:nil error:&error] autorelease];
     if (!library) { fprintf(stderr, "info:  kopru: %s\n", error.description.UTF8String); return NO; }
     to_luma = [self pipeline:@"luma" library:library format:MTLPixelFormatR8Unorm];
     to_chroma = [self pipeline:@"chroma" library:library format:MTLPixelFormatRG8Unorm];
     to_rgb = [self pipeline:@"rgb" library:library format:raw_format(format)];
+    if (!CGSizeEqualToSize(motion, game)) {
+        seek = [self pipeline:@"seek" library:library format:MTLPixelFormatRGBA16Float];
+        sharpen = [self pipeline:@"sharpen" library:library format:raw_format(format)];
+        static const int part[] = {8, 4, 2, 2};
+        for (int i = 0; i < 4; i++) {
+            MTLTextureDescriptor *plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                width:motion.width / part[i] height:motion.height / part[i] mipmapped:NO];
+            plan.storageMode = MTLStorageModePrivate;
+            plan.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            moves[i] = [device newTextureWithDescriptor:plan];
+        }
+        if (!seek || !sharpen || !moves[3]) return NO;
+    }
     queue = [device newCommandQueue];
     // Uzun süre cevap gelmezse oyunu bekletme.
     struct timeval patience = {0, 200000};
@@ -166,10 +185,13 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     hz = aRate;
     period = 1 / hz;
     resamples = resample;
+    motion_size(game.width, game.height, &motion.width, &motion.height);
     mach_timebase_info_data_t base;
     mach_timebase_info(&base);
     ticks = 1e9 * base.denom / base.numer;
     clock = dispatch_queue_create("kadeh.kare", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INTERACTIVE, 0));
+    painter = dispatch_queue_create("kadeh.cizim", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INTERACTIVE, 0));
+    room = dispatch_semaphore_create(2);
     pthread_mutex_init(&lock, NULL);
     pthread_cond_init(&changed, NULL);
     MTLTextureDescriptor *plan = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:game.width height:game.height mipmapped:NO];
@@ -205,8 +227,9 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     }
     for (int i = 0; i < kSourceCount; i++) { [slots[i] release]; [luma[i] release]; [chroma[i] release]; }
     for (int i = 0; i < kMiddleCount; i++) { [middle_luma[i] release]; [middle_chroma[i] release]; }
-    [middle release]; [large release]; [scaler release]; [to_luma release]; [to_chroma release]; [to_rgb release];
-    dispatch_release(clock);
+    [middle release]; [large release]; [scaler release]; [to_luma release]; [to_chroma release]; [to_rgb release]; [seek release]; [sharpen release];
+    for (int i = 0; i < 4; i++) [moves[i] release];
+    dispatch_release(clock); dispatch_release(painter); dispatch_release(room);
     [queue release]; [device release]; [layer release];
     pthread_mutex_destroy(&lock);
     pthread_cond_destroy(&changed);
@@ -246,12 +269,20 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     pthread_mutex_unlock(&lock);
 }
 
+// Ayrıntı eklerken ekran kartı bu kareyi hâlâ okuyor olabilir: önceki işler bitince boşalt.
+- (void)freeAfterDrawing:(int)slot {
+    if (slot < 0 || !sharpen) { [self freeSlot:slot]; return; }
+    id<MTLCommandBuffer> last = [queue commandBuffer];
+    [last addCompletedHandler:^(id<MTLCommandBuffer> done) { [self freeSlot:slot]; }];
+    [last commit];
+}
+
 // Oyunun kendi komut listesine: kareyi yardımcının anladığı renge çevir, bitince sıraya koy.
 - (void)submit:(int)slot commands:(id<MTLCommandBuffer>)commands {
     id<MTLTexture> image = slots[slot];
     if (raw_format(format) != format) image = [[image newTextureViewWithPixelFormat:raw_format(format)] autorelease];
-    draw_into(commands, to_luma, luma[slot], image, nil);
-    draw_into(commands, to_chroma, chroma[slot], image, nil);
+    draw_into(commands, to_luma, luma[slot], @[image], nil);
+    draw_into(commands, to_chroma, chroma[slot], @[image], nil);
     [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
         pthread_mutex_lock(&self->lock);
         self->waiting[self->waiting_count].slot = slot;
@@ -261,14 +292,33 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     }];
 }
 
+- (id<MTLTexture>)raw:(id<MTLTexture>)image {
+    return raw_format(format) == format ? image : [[image newTextureViewWithPixelFormat:raw_format(format)] autorelease];
+}
+
+// Küçük hesaplanan son ara kareyi oyunun iki büyük karesindeki ayrıntıyla birleştirir (keskin.h).
+- (void)sharpen:(id<MTLCommandBuffer>)commands {
+    int a = drawing.before, b = drawing.after, m = drawing.middle;
+    struct phase p = {1 / motion.width, 1 / motion.height, drawing.quarter / 4.0f};
+    static const struct { float spread, stride; int reach; } steps[4] = {{6, 6, 6}, {3, 2.5, 1}, {2, 1, 1}, {1.5, 0.4, 1}};
+    for (int i = 0; i < 4; i++) {
+        p.spread = steps[i].spread, p.stride = steps[i].stride, p.reach = steps[i].reach;
+        p.first = !i, p.trust = i ? 0.4 : 1, p.calm = i ? 0.006 : 0;
+        NSArray *planes = @[middle_luma[m], luma[a], luma[b]];
+        draw_into(commands, seek, moves[i], i ? [planes arrayByAddingObject:moves[i - 1]] : planes, &p);
+    }
+    draw_into(commands, sharpen, [self raw:middle], @[middle_luma[m], middle_chroma[m], luma[a], chroma[a], luma[b], chroma[b],
+                                                      [self raw:slots[a]], [self raw:slots[b]], moves[3]], &p);
+}
+
 // Görüntüyü ekrana gönder. at: çıkması istenen yenilenme anı, 0 ise ilk boş an.
 - (id<MTLCommandBuffer>)show:(id<MTLTexture>)image middle:(int)number at:(double)at {
     id<CAMetalDrawable> target = next_drawable(layer, @selector(nextDrawable));
     if (!target || target.texture.width != (NSUInteger)window.width || target.texture.height != (NSUInteger)window.height) return nil;
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     if (number >= 0) {
-        id<MTLTexture> view = raw_format(format) == format ? middle : [[middle newTextureViewWithPixelFormat:raw_format(format)] autorelease];
-        draw_into(commands, to_rgb, view, middle_luma[number], middle_chroma[number]);
+        if (sharpen) [self sharpen:commands];
+        else draw_into(commands, to_rgb, [self raw:middle], @[middle_luma[number], middle_chroma[number]], nil);
         image = middle;
     }
     if (scaler) {
@@ -343,7 +393,8 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
                 queue_full = CACurrentMediaTime() - time > period * 0.4;
                 double gap = time - last;
                 last = finished = time;
-                [self freeSlot:a];
+                int old = a;
+                dispatch_async(painter, ^{ [self freeAfterDrawing:old]; });
                 a = b;
                 b = slot;
                 if (a < 0 || gap > 0.1) {  // başlangıç ya da duraklama: ara kare üretme, yenisini olduğu gibi göster
@@ -362,7 +413,18 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
             cost = MIN(MAX(cost * 0.995, now - begun), period * 2);
             next = next && seen ? [self onGrid:next + period] : 0;
             if (seen && next < now + period * 0.8) next = [self onGrid:now + period * 1.5];
-            [[self show:made ? nil : slots[quarter < 2 ? a : b] middle:made ? number : -1 at:next] waitUntilScheduled];
+// Boş ekran karesi beklemek 25 ms'yi buluyor (ölçüldü); o sırada sonraki kare üretilsin. En çok iki kare sırada bekler.
+            struct kare_job job = {a, b, number, quarter};
+            id<MTLTexture> image = made ? nil : slots[quarter < 2 ? a : b];
+            double at = next;
+            dispatch_semaphore_wait(room, DISPATCH_TIME_FOREVER);
+            dispatch_async(painter, ^{
+                @autoreleasepool {
+                    self->drawing = job;
+                    [[self show:image middle:image ? -1 : job.middle at:at] waitUntilScheduled];
+                }
+                dispatch_semaphore_signal(self->room);
+            });
             if (made) number = (number + 1) % kMiddleCount;
         }
     }
@@ -373,10 +435,12 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
         if (!stopped && [self start]) ready = YES;
         else [self stop];
-        fprintf(stderr, "info:  kopru: kare uretme %.0fx%.0f -> %.0fx%.0f %s\n", game.width, game.height, window.width, window.height,
+        fprintf(stderr, "info:  kopru: kare uretme %.0fx%.0f -> %.0fx%.0f, hareket %.0fx%.0f %s\n", game.width, game.height, window.width, window.height,
+                motion.width, motion.height,
                 ready ? "hazir" : "kurulamadi");
     }
     if (resamples) [self runResampled];
+    dispatch_sync(painter, ^{});
     int before = -1, number = 0;
     double last = 0, step = 0, next = 0;
     while (1) {
@@ -415,12 +479,13 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
                         next = fabs(soon - next) > half ? soon : next + (soon - next) * 0.1;
                     }
                     double first = full || behind || !seen ? 0 : [self onGrid:next];
+                    drawing = (struct kare_job){before, slot, number, 2};
                     if ([self show:nil middle:number at:first] && first) at = [self onGrid:next + half];
                     number = (number + 1) % kMiddleCount;
                 }
             }
             [[self show:slots[slot] middle:-1 at:at] waitUntilScheduled];
-            [self freeSlot:before];
+            [self freeAfterDrawing:before];
             before = slot;
         }
     }
@@ -429,7 +494,7 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
 @end
 
 static KadehFrames *frames;
-static _Atomic int refused;  // kare üretme neden çalışmıyor: 0 engel yok, 1 renk biçimi, 2 fazla büyük
+static _Atomic BOOL refused;  // oyunun renk biçimi bilinmiyor, kare üretilemez
 
 // 10 bit: Unreal oyunları (Deep Rock Galactic). Ara karenin kendisi 8 bit hesaplanır.
 static BOOL known_format(MTLPixelFormat format) {
@@ -450,16 +515,15 @@ static KadehFrames *current_frames(CAMetalLayer *layer, CGSize game, CGSize wind
     MTLPixelFormat format = raw_format(layer.pixelFormat);
     // Pencere başka ekrana geçtiyse ya da sınır değiştiyse düzenek o ekrana göre yeniden kurulur.
     double hz = screen_hz;
-    BOOL resample = needs_resampling(hz, applied_limit(hz, fps_limit, 1, game.width * game.height));
-    if (wanted) game_pixels = game.width * game.height;
+    BOOL resample = needs_resampling(hz, applied_limit(hz, fps_limit, 1));
     if (frames && (!wanted || frames->hz != hz || frames->resamples != resample || frames->layer != layer || frames->format != layer.pixelFormat || !CGSizeEqualToSize(frames->game, game) ||
                    !CGSizeEqualToSize(frames->window, window))) drop_frames();
-    if (!wanted) { refused = 0; return nil; }
+    if (!wanted) { refused = NO; return nil; }
     if (game.width < 320) return nil;
-    int why = !known_format(format) ? 1 : MAX(game.width, game.height) > 1920 || game.width * game.height > 1920 * 1080 ? 2 : 0;
-    if (why && refused != why) fprintf(stderr, "info:  kopru: kare uretme yok: renk bicimi %lu, boy %.0fx%.0f\n", (unsigned long)layer.pixelFormat, game.width, game.height);
-    refused = why;
-    if (why) return nil;
+    BOOL unknown = !known_format(format);
+    if (unknown && !refused) fprintf(stderr, "info:  kopru: kare uretme yok: renk bicimi %lu\n", (unsigned long)layer.pixelFormat);
+    refused = unknown;
+    if (unknown) return nil;
     if (!frames) {
         // Boy sürekli değişirken (pencere çekilirken) düzenek kurma.
         static CGSize last;

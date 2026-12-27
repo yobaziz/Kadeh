@@ -1,28 +1,8 @@
 import Foundation
 import Testing
-@testable import KadehCore
 
-private let mac = Screen(name: "Mac", hz: 60, width: 1470, height: 956, scale: 2)
-private let external = Screen(name: "LG", hz: 120, width: 1920, height: 1080, scale: 1)
-
-@Test func generatedFramesPerScreen() throws {
-    func frames(_ screen: Screen, _ mode: Upscaling, _ limit: Int = 0) -> [Int]? {
-        screen.generatedFrames(upscaling: mode, limit: limit).map { [$0.game, $0.shown] }
-    }
-    // 60 Hz: büyütme açıkken 45 -> 60, büyük karede 30 -> 60
-    for mode in [Upscaling.quality, .balanced, .performance] { #expect(frames(mac, mode) == [45, 60]) }
-    #expect(frames(mac, .off) == [30, 60])
-    #expect(frames(mac, .quality, 30) == [30, 60])
-    #expect(frames(mac, .quality, 60) == [45, 60])
-    #expect(frames(mac, .full) == nil)
-    // 120 Hz: eskisi gibi
-    #expect(frames(external, .off) == [60, 120])
-    #expect(frames(external, .performance, 45) == [45, 90])
-    #expect(frames(external, .full) == [60, 120])
-}
-
-/// Köprünün hesabı C'dedir; aynı başlık dosyasını derleyip uygulamanın anlattığıyla aynı sonucu verdiğine bakar.
-@Test func bridgeAgreesWithSettingsText() throws {
+/// Köprünün ekran hesabı C'dedir (tools/kopru/ekran-hesap.h); aynı başlık dosyasını derleyip sonuçlarına bakar.
+@Test func frameGenerationPlanPerScreen() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "kadeh-ekran-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -33,12 +13,14 @@ private let external = Screen(name: "LG", hz: 120, width: 1920, height: 1080, sc
     #include <stdlib.h>
     #include "\(header.path)"
     int main(void) {
-        double hz, chosen, pixels;
-        while (scanf("%lf %lf %lf", &hz, &chosen, &pixels) == 3) {
-            double limit = applied_limit(hz, chosen, 1, pixels), step = 1 / limit, place = 0;
+        double hz, chosen, width, height, w, h;
+        while (scanf("%lf %lf %lf %lf", &hz, &chosen, &width, &height) == 4) {
+            double limit = applied_limit(hz, chosen, 1), step = 1 / limit, place = 0;
             // Bir saniyede ekrana giden karelerin gösterdiği oyun zamanı: hiç geri kalmamalı.
             for (int i = 0; i < (int)hz; i++) place += advance_per_refresh(1 / hz, step, 0);
-            printf("%.0f %.0f %d %.1f\\n", limit, applied_limit(hz, chosen, 0, pixels), needs_resampling(hz, limit), place);
+            int resamples = needs_resampling(hz, limit);
+            motion_size(width, height, &w, &h);
+            printf("%.0f %.0f %d %.0f %.0fx%.0f\\n", limit, applied_limit(hz, chosen, 0), resamples, place, w, h);
         }
     }
     """.write(to: source, atomically: true, encoding: .utf8)
@@ -57,15 +39,23 @@ private let external = Screen(name: "LG", hz: 120, width: 1920, height: 1080, sc
         return text
     }
     _ = try run("/usr/bin/clang", ["-Wall", "-Werror", "-Wno-unused-function", "-o", program.path, source.path])
-    for (screen, mode, percent) in [(mac, Upscaling.quality, 83), (mac, .off, 100), (external, .off, 100), (external, .balanced, 67)] {
-        for limit in [0, 30, 45, 60] {
-            let expected = try #require(screen.generatedFrames(upscaling: mode, limit: limit))
-            let pixels = (screen.width * percent / 100) * (screen.height * percent / 100)
-            let line = try run(program.path, [], input: "\(screen.hz) \(limit) \(pixels)\n").split(separator: " ")
-            #expect(Int(line[0]) == expected.game)
-            #expect(Int(line[1]) == limit, "kare üretme kapalıyken seçilen sınır uygulanır")
-            #expect(line[2] == (expected.game * 2 > screen.hz ? "1" : "0"))
-            if line[2] == "1" { #expect(Double(line[3].trimmingCharacters(in: .newlines)) == Double(expected.game)) }
-        }
+    // hz, seçilen sınır, oyunun boyu -> oyunun kare sayısı, ara noktalı düzen mi, hareketin boyu
+    let cases: [(Int, Int, String, Int, Bool, String)] = [
+        (60, 0, "2560 1664", 45, true, "1280x832"),    // Mac ekranı, tam çözünürlük
+        (60, 60, "2048 1332", 45, true, "1280x832"),   // Kalite
+        (60, 0, "1710 1112", 45, true, "1280x832"),    // Dengeli
+        (60, 45, "1280 832", 45, true, "1280x832"),    // Performans
+        (60, 30, "2560 1664", 30, false, "1280x832"),
+        (120, 0, "1920 1080", 60, false, "1376x768"), // harici
+        (120, 45, "1600 900", 45, false, "1376x768"),
+        (144, 0, "3840 2160", 72, false, "1376x768"),
+    ]
+    for (hz, limit, size, frames, resamples, motion) in cases {
+        let line = try run(program.path, [], input: "\(hz) \(limit) \(size)\n").split(whereSeparator: \.isWhitespace).map(String.init)
+        #expect(line[0] == "\(frames)", "\(size)")
+        #expect(line[1] == "\(limit)", "kare üretme kapalıyken seçilen sınır uygulanır")
+        #expect(line[2] == (resamples ? "1" : "0"))
+        if resamples { #expect(line[3] == "\(frames)") }
+        #expect(line[4] == motion, "\(size)")
     }
 }
