@@ -96,7 +96,8 @@ int main(int argc, char **argv) {
     sd.BufferCount = 2;
     sd.BufferDesc.Width = r.right;
     sd.BufferDesc.Height = r.bottom;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    // UCGEN_10BIT: Unreal oyunları gibi 10 bit renk
+    sd.BufferDesc.Format = getenv("UCGEN_10BIT") ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = window;
     sd.SampleDesc.Count = 1;

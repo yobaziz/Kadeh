@@ -378,6 +378,12 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
 @end
 
 static KadehFrames *frames;
+static _Atomic int refused;  // kare üretme neden çalışmıyor: 0 engel yok, 1 renk biçimi, 2 fazla büyük
+
+// 10 bit: Unreal oyunları (Deep Rock Galactic). Ara karenin kendisi 8 bit hesaplanır.
+static BOOL known_format(MTLPixelFormat format) {
+    return format == MTLPixelFormatBGRA8Unorm || format == MTLPixelFormatRGBA8Unorm || format == MTLPixelFormatRGB10A2Unorm || format == MTLPixelFormatBGR10A2Unorm;
+}
 static BOOL game_sync = YES;  // oyunun kendi ekranla eşitleme (vsync) seçimi
 
 static void drop_frames(void) {
@@ -393,8 +399,12 @@ static KadehFrames *current_frames(CAMetalLayer *layer, CGSize game, CGSize wind
     MTLPixelFormat format = raw_format(layer.pixelFormat);
     if (frames && (!wanted || frames->layer != layer || frames->format != layer.pixelFormat || !CGSizeEqualToSize(frames->game, game) ||
                    !CGSizeEqualToSize(frames->window, window))) drop_frames();
-    if (!wanted || (format != MTLPixelFormatBGRA8Unorm && format != MTLPixelFormatRGBA8Unorm)) return nil;
-    if (game.width < 320 || MAX(game.width, game.height) > 1920 || game.width * game.height > 1920 * 1080) return nil;
+    if (!wanted) { refused = 0; return nil; }
+    if (game.width < 320) return nil;
+    int why = !known_format(format) ? 1 : MAX(game.width, game.height) > 1920 || game.width * game.height > 1920 * 1080 ? 2 : 0;
+    if (why && refused != why) fprintf(stderr, "info:  kopru: kare uretme yok: renk bicimi %lu, boy %.0fx%.0f\n", (unsigned long)layer.pixelFormat, game.width, game.height);
+    refused = why;
+    if (why) return nil;
     if (!frames) {
         // Boy sürekli değişirken (pencere çekilirken) düzenek kurma.
         static CGSize last;

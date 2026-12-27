@@ -244,7 +244,7 @@ public final class BottleStore {
             setupProgress = max(setupProgress ?? 0, min(1, Double(size) / Self.setupBytes))
         }
         switch process.terminationStatus {
-        case 0: break
+        case 0: wine.updateOwnParts(from: kit.appending(path: "hazir"))
         case 10: throw KadehError.rosettaMissing
         case 11: throw KadehError.setupDownload
         case 12: throw KadehError.diskFull

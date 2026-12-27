@@ -16,7 +16,7 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - `~/MacWine` varsa eski denemedir: **sadece oku, değiştirme.**
 - `~/Library/Application Support/Kadeh/Runtime/wine`: Wine Staging 11.16 (Intel, Rosetta ile çalışır). Wine'ı baştan derleme.
 - `~/Library/Application Support/Kadeh/Runtime/wine-dxmt`: aynı Wine + DXMT + köprü (yaklaşık 40 MB ek yer)
-- `tools/kopru`: Wine köprüsü (DXMT ve D3DMetal). `tools/ucgen`: DX11 deneme programı (.exe'ler hazır; değişirse derle.sh ve llvm-mingw gerekir)
+- `tools/kopru`: Wine köprüsü (DXMT ve D3DMetal). `tools/vulkan`: MoltenVK'nin önündeki parça. `tools/ucgen`: DX11 deneme programı (.exe'ler hazır; değişirse derle.sh ve llvm-mingw gerekir)
 - `~/Library/Application Support/Kadeh/Bottles/<isim>`: bottle'lar
 - `~/Library/Logs/Kadeh`: loglar, en yeni 30 tanesi kalır
 
@@ -94,13 +94,20 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Hız her oyunda artmaz: darboğaz işlemciyse (ya da ısı) fark küçük kalır.
 
 ### Kare üretme (Kapalı / 2 kat)
-- Yalnızca D3DMetal + 64 bit, 8 bit renk, en çok 1920x1080. Oyun açıkken de değişir. Hazırlanamazsa (macOS 26 öncesi, yardımcı açılmadı) oyun normal sürer.
+- Yalnızca D3DMetal + 64 bit, 8 ya da 10 bit renk (Deep Rock Galactic 10 bit kullanır), en çok 1920x1080. Olmuyorsa sayaçta "renk" ya da "büyük" yazar. Oyun açıkken de değişir. Hazırlanamazsa (macOS 26 öncesi, yardımcı açılmadı) oyun normal sürer.
 - Ara kareyi Apple'ın `VTLowLatencyFrameInterpolation` parçası üretir. Rosetta altında "not supported" der; bu yüzden `tools/kare` (kadeh-kare, arm64) ayrı programdır, köprüyle soket + ortak IOSurface üzerinden konuşur, oyun kapanınca biter. Ortamı temiz verilir (DYLD_* geçerse açılmaz).
 - Süre: 720p ~4 ms, 900p ~12, 1080p ~14; oyun ekran kartını %100 doldururken 5 / 13 / 17 ms ve oyunun fps'i düşmedi. Bu yüzden Büyütme Dengeli/Performans ile önerilir.
 - MetalFX'in kendi ara kare üreticisi kullanılmadı: oyundan derinlik ve hareket bilgisi ister, genel yoldan alınamaz.
 - `tools/kopru/kare.h`: oyunun karesi kendi dokusunda bekler, önce ara kare, yarım aralık sonra asıl kare gösterilir. Oyun, ekran hızının yarısına sınırlanır. Eşitleme (vsync) açılmak zorunda; kapalıyken kareler aynı ana düşüp kayboluyordu.
 - Zamanlama ölçümü (120 Hz, `addPresentedHandler`): 60→120 938/938, 30→60 534/534 tam zamanında; 45→90 1-1-2 düzeninde. Çizim bitiminden ekrana ~20 ms (ara) / ~30-36 ms (asıl). `presentDrawable:atTime:` dörtte bir şaşıyor, `afterMinimumDuration:` gecikmeyi 180 ms yapıyor; ikisine dönme.
 - Ölçmeden önce Mac'in sakin ve serin olduğuna bak; macOS'un arka plan taraması ve ısı sonucu iki kat bozuyor.
+
+### Oyunlara özel sanılan, genel düzeltmeler
+- **Siyah kareler (Godot 4 + Vulkan, Buckshot Roulette):** Godot'nun ışık hücresi programı, bir işi grup içinde tek çekirdeğe yaptırıp bölüştürüyor; Apple ekran kartında bu bölüşme tutmuyor ve rastgele 32x32 siyah kareler çıkıyor. `tools/vulkan`: `libMoltenVK.dylib` adıyla yüklenir, aslını (`-asil`) dışarı aktarır, Metal'e giden programdaki o koşulu kaldırır. 167 → 0 siyah kare, hız aynı. MoltenVK ayarları ve başka sürümleri işe yaramadı.
+- **Kaybolan can barları (Risk of Rain 2):** `tools/kopru/bozuk-sayi.h`. Köşe programı 0/0 yapıyor; DirectX'te böyle bir sayıyla (NaN) her karşılaştırma "hayır"dır. Apple kartı onu en büyük sayıya (0x7f7fffff) çevirir, oyun da pikseli siler. Piksel programında köşeden gelen değerle yapılan `lt`/`ge` karşılaştırmalarına "değer en büyük sayı değilse" eklenir. NaN'ı doğrudan aramak işe yaramaz, piksele hiç ulaşmıyor. Yama DXBC üzerinde, iki çevirmende de (64 ve 32 bit) çalışır. Risk of Rain 2'nin 13910 programından 522'si değişti, hepsi geçerli. Oyunun kendi can barı programı denendi, oyunun içi denenmedi.
+- Çevirmenler çevirdiklerini saklar; düzeltme değişirse `drop_old_shaders` içindeki işaretin adını (`.kadeh-2`) artır, yoksa eskiler geri gelir.
+- **DX11'de açılışta donma (Deep Rock Galactic, Unreal 4):** `tools/kopru/kilit.h`. Wine'ın pencere kilidi ile Mac sürücüsünün liste kilidi ters sırayla alınıyor; açılış resmi ile oyun penceresi aynı ana denk gelince kilitleniyor. Resim basma adımı artık en çok 100 ms bekleyip vazgeçiyor, Wine yeniden deniyor. Sürücünün işlev tablosu **yerinde** değişmeli; kopyasını verirsen sürücü yüzeyi tanımaz ve Wine kilidi elinde kalır.
+- Donmuş oyuna bakmak için: `sample <pid> 2`; iki iş parçacığı da `pthread_mutex` bekliyorsa bu türdendir.
 
 ### macOS izinleri
 - Wine, kullanıcı klasörlerini (Masaüstü, Belgeler, İndirilenler, Müzik, Resimler, Videolar) Mac'tekilere bağlar; her biri ayrı izin sorusu demektir. `separateUserFolders` bağları bottle'ın kendi klasörleriyle değiştirir (kurulumda ve bottle boşken her açılışta). Wine güncellemesi geri bağlamıyor (denendi).

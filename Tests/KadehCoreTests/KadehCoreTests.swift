@@ -364,3 +364,21 @@ func ornekler() throws {
         try FileManager.default.copyItem(at: triangle(bits), to: target)
     }
 }
+
+/// Vulkan parçası asıl MoltenVK'yi bir kez "-asil" adıyla saklar; ikinci açılışta kendi parçamız asıl sanılmaz.
+@Test func vulkanPartKeepsRealLibrary() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "kadeh-vulkan-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let lib = root.appending(path: "wine/lib"), kit = root.appending(path: "hazir")
+    for folder in [lib, kit] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+    let real = Data(repeating: 7, count: 1_500_000), current = lib.appending(path: "libMoltenVK.dylib")
+    try real.write(to: current)
+    let wine = Wine(paths: Paths(wine: root.appending(path: "wine"), dxmtWine: root.appending(path: "yok1"), d3dMetalWine: root.appending(path: "yok2"),
+                                 bottles: root, logs: root))
+    for version in [Data("bir".utf8), Data("iki".utf8)] {
+        try version.write(to: kit.appending(path: "libMoltenVK.dylib"))
+        wine.updateOwnParts(from: kit)
+        #expect(try Data(contentsOf: current) == version)
+        #expect(try Data(contentsOf: lib.appending(path: "libMoltenVK-asil.dylib")) == real)
+    }
+}

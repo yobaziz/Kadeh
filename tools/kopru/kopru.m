@@ -382,6 +382,8 @@ static const char *settings_file;
 static _Atomic int overlay, fps_limit, upscale, generate, english;
 
 #include "kare.h"
+#include "kilit.h"
+#include "bozuk-sayi.h"
 
 // Bu dosya iki adla derlenir: D3DMetal için kadeh-kopru.so, DXMT için winemetal.so.
 static BOOL is_d3dmetal(void) {
@@ -618,11 +620,17 @@ static id counted_drawable(CAMetalLayer *layer, SEL name) {
 // Yalnızca oyunlarda: Steam'in kendi programları (adı "steam" ile başlayanlar) atlanır.
 __attribute__((constructor)) static void start_in_games(void) {
     if (!(settings_file = getenv("KADEH_AYAR"))) return;
+    NSString *program = nil;
     for (NSString *arg in NSProcessInfo.processInfo.arguments) {
         NSString *name = [arg componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\/"]].lastObject;
         if ([name.lowercaseString hasPrefix:@"steam"]) { settings_file = NULL; return; }
+        if (!program && [name.lowercaseString hasSuffix:@".exe"]) program = name;
     }
     read_settings();
+    _dyld_register_func_for_add_image(mac_driver_loaded);
+    drop_old_shaders(program, is_d3dmetal());
+    if (is_d3dmetal()) _dyld_register_func_for_add_image(library_loaded);
+    else fix_dxmt();
     // Önce asıl adresi yaz, sonra değiştir: araya bir kare girerse boş adres çağrılmasın.
     Method next = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
     Method get = class_getInstanceMethod([CAMetalLayer class], @selector(drawableSize));
@@ -823,6 +831,7 @@ static void show_status(CAMetalLayer *layer) {
                 NSMutableArray *rows = [NSMutableArray arrayWithArray:
                     @[@[@"FPS", made > 0 ? [NSString stringWithFormat:@"%.0f>%.0f", fps, made] : [NSString stringWithFormat:@"%.0f", fps]], @[@"En düşük", [NSString stringWithFormat:@"%.0f", low]],
                       @[@"CPU", cpu_use()], @[@"GPU", gpu_use()], @[@"RAM", ram_use()], @[@"Isı", temperature()]]];
+                if (refused) [rows addObject:@[(english ? @"Frame gen" : @"Ara kare"), refused == 1 ? (english ? @"color" : @"renk") : (english ? @"too big" : @"büyük")]];
                 NSMutableString *line = [NSMutableString stringWithString:name];
                 for (NSArray *row in rows) [line appendFormat:@" | %@ %@", row[0], row[1]];
                 fprintf(stderr, "info:  gosterge: %s\n", line.UTF8String);  // sonradan kıyaslamak için

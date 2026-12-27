@@ -72,10 +72,22 @@ struct Wine: Sendable {
     /// Uygulama güncellenince kendi parçalarımız da yenilensin. Açık oyunlar eski dosyayla sürer (dosya yer değiştirir, üstüne yazılmaz).
     func updateOwnParts(from kit: URL) {
         let unix = "lib/wine/x86_64-unix"
+        let trees = [paths.wine, paths.dxmtWine, paths.d3dMetalWine]
+        // Vulkan parçamız asıl MoltenVK'nin yerine geçer ve onu "-asil" adıyla yükler (tools/vulkan).
+        for tree in trees {
+            let lib = tree.appending(path: "lib"), real = lib.appending(path: "libMoltenVK-asil.dylib")
+            let current = lib.appending(path: "libMoltenVK.dylib")
+            // Bizim parçamız birkaç KB'dir; yanlışlıkla onu "asıl" sayma.
+            guard !FileManager.default.fileExists(atPath: real.path),
+                  let size = try? current.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_000_000 else { continue }
+            _ = clonefile(current.path, real.path, 0)
+        }
         let parts = [(paths.dxmtWine, unix, "winemetal.so"), (paths.d3dMetalWine, unix, "winemetal.so"),
                      (paths.d3dMetalWine, unix, "kadeh-kopru.so"), (paths.d3dMetalWine, unix, "kadeh.so"),
                      (paths.d3dMetalWine, unix, "kadeh-kare"), (paths.d3dMetalWine, "lib/wine/x86_64-windows", "kadeh.dll")]
+            + trees.map { ($0, "lib", "libMoltenVK.dylib") }
         for (tree, folder, name) in parts {
+            if folder == "lib", !FileManager.default.fileExists(atPath: tree.appending(path: "lib/libMoltenVK-asil.dylib").path) { continue }
             let target = tree.appending(path: "\(folder)/\(name)"), new = target.appendingPathExtension("yeni")
             guard let old = try? Data(contentsOf: target), let data = try? Data(contentsOf: kit.appending(path: name)), data != old else { continue }
             try? data.write(to: new)
