@@ -603,10 +603,19 @@ static void hook_present(id<MTLDevice> device) {
     });
 }
 
+// Ekran kartı çok yoğunken (ağır oyunun ilk karesi) Mac bir saniyede boş kare veremeyip nil döner. D3DMetal bunu
+// ölümcül sayar ve oyun donar ("Failed to get drawable for HWND"). Vazgeçmeden önce bir süre daha iste.
+static id patient_drawable(CAMetalLayer *layer, SEL name) {
+    double end = CACurrentMediaTime() + 15;
+    id drawable;
+    while (!(drawable = scaled_drawable(layer, name) ?: next_drawable(layer, name)) && is_d3dmetal() && CACurrentMediaTime() < end) usleep(5000);
+    return drawable;
+}
+
 static id counted_drawable(CAMetalLayer *layer, SEL name) {
     wait_for_turn();
     if (upscale > 0 || generate) hook_present(layer.device);
-    id drawable = scaled_drawable(layer, name) ?: next_drawable(layer, name);
+    id drawable = patient_drawable(layer, name);
     if (!drawable_class && drawable) drawable_class = object_getClass(drawable);
     double now = CACurrentMediaTime();
     pthread_mutex_lock(&frames_lock);
