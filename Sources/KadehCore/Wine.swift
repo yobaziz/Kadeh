@@ -19,11 +19,16 @@ public enum Overlay: Int, CaseIterable, Sendable {
     public var name: String { [say("Kapalı", "Off"), say("Sade", "Simple"), say("Orta", "Medium"), say("Detaylı", "Detailed")][rawValue] }
 }
 
-/// Oyun küçük çizer, MetalFX ekrana büyütür. Sayılar köprüyle ortaktır; oranlar tools/d3dmetal/kadeh.m içinde.
+/// Oyun küçük çizer, MetalFX ekrana büyütür. `full` tersidir: Retina ekranda panelin asıl boyunda çizer.
+/// Sayılar köprüyle ortaktır; oranlar tools/d3dmetal/kadeh.m içinde.
 public enum Upscaling: Int, CaseIterable, Sendable {
-    case off, quality, balanced, performance
+    case off, quality, balanced, performance, full
 
-    public var name: String { [say("Kapalı", "Off"), say("Kalite", "Quality"), say("Dengeli", "Balanced"), say("Performans", "Performance")][rawValue] }
+    /// Ayar ekranındaki sıra: en netten en hızlıya.
+    public static let allCases: [Upscaling] = [.full, .off, .quality, .balanced, .performance]
+    public var name: String { [say("Kapalı", "Off"), say("Kalite", "Quality"), say("Dengeli", "Balanced"), say("Performans", "Performance"), say("Tam", "Full")][rawValue] }
+    /// Oyun küçük mü çiziyor?
+    public var isSmaller: Bool { self != .off && self != .full }
 }
 
 /// Uygulamanın kullandığı klasörler.

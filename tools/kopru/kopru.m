@@ -100,6 +100,48 @@ static void on_main(dispatch_block_t block) {
     else dispatch_sync(dispatch_get_main_queue(), block);
 }
 
+// --- Oyunun penceresi hangi ekranda? ---
+// Ekran başka hızda ve netlikte olabilir (Mac 60 Hz ve 2x, harici 120 Hz ve 1x). Pencere taşınınca AppKit haber verir.
+static NSView *game_view;  // yalnızca kimlik; ana iş parçacığında
+static _Atomic double screen_hz = 60, screen_scale = 1;  // scale: bir noktada kaç piksel
+static _Atomic double panel_scale = 1;                   // büyütme hedefi: panelin asıl pikseli kadar
+
+// macOS M2 Air'de 2940x1912 çizip 2560x1664 panele indirir. Panelden fazlasına büyütmek yalnızca yavaşlatır (%11, panel boyu %7).
+static double panel_scale_of(CGDirectDisplayID display, NSScreen *screen) {
+    double scale = screen.backingScaleFactor, widest = 0;
+    if (scale <= 1) return 1;
+    NSArray *modes = [(NSArray *)CGDisplayCopyAllDisplayModes(display, (CFDictionaryRef)@{(id)kCGDisplayShowDuplicateLowResolutionModes: @YES}) autorelease];
+    for (id mode in modes)
+        if (CGDisplayModeGetIOFlags((CGDisplayModeRef)mode) & 0x02000000) widest = MAX(widest, CGDisplayModeGetPixelWidth((CGDisplayModeRef)mode));  // kDisplayModeNativeFlag
+    return widest ? MAX(MIN(scale, widest / screen.frame.size.width), 1) : scale;
+}
+
+static void read_screen(void) {
+    NSScreen *screen = game_view.window.screen;
+    if (!screen) return;  // pencere gizli ya da henüz yok: son bilinen kalsın
+    CGDirectDisplayID display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+    double hz = mode ? CGDisplayModeGetRefreshRate(mode) : 0;
+    if (mode) CGDisplayModeRelease(mode);
+    if (hz < 20) hz = screen.maximumFramesPerSecond ?: 60;
+    double panel = panel_scale_of(display, screen);
+    if (hz == screen_hz && screen.backingScaleFactor == screen_scale && panel == panel_scale) return;
+    panel_scale = panel;
+    screen_hz = hz;
+    screen_scale = screen.backingScaleFactor;
+    fprintf(stderr, "info:  kopru: ekran %.0f Hz, netlik %.0fx\n", hz, screen.backingScaleFactor);
+}
+
+static void follow_screen(NSView *view) {
+    static dispatch_once_t once;
+    game_view = view;
+    dispatch_once(&once, ^{
+        for (NSString *name in @[NSWindowDidChangeScreenNotification, NSApplicationDidChangeScreenParametersNotification])
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { read_screen(); }];
+    });
+    read_screen();
+}
+
 static struct win_data *get_win_data(void *hwnd) {
     struct win_data *data = calloc(1, sizeof(*data));
     data->hwnd = data->cocoa_view = data->client_cocoa_view = hwnd;
@@ -110,6 +152,9 @@ static void release_win_data(struct win_data *data) { free(data); }
 
 // EmulateModeset açıkken oyun ekranı küçük sanır, Mac penceresi ise gerçek boydadır (bkz. Kadeh'in "Büyütme" ayarı).
 // Çizim alanı pencerenin Windows'a görünen içinden (frame) gerçek içine aynı oranla taşınır.
+static _Atomic int upscale;  // 0 kapalı, 1-3 büyütme, 4 tam çözünürlük (bkz. read_settings)
+enum { kFullResolution = 4 };
+
 static BOOL attach(NSView *view, void *root, Rect32 frame, Rect32 client) {
     for (NSWindow *window in NSApp.windows) {
         if (![window respondsToSelector:@selector(hwnd)] || [(id)window hwnd] != root) continue;
@@ -117,13 +162,18 @@ static BOOL attach(NSView *view, void *root, Rect32 frame, Rect32 client) {
         NSRect content = [window contentRectForFrameRect:window.frame];
         // frame: çizilen pencerenin kök pencere içindeki yeri; right/bottom kök pencerenin içi.
         CGFloat wide = content.size.width * scale / MAX(frame.right, 1), high = content.size.height * scale / MAX(frame.bottom, 1);
-        CGFloat zoom = MIN(wide, high) > 1.05 ? MIN(wide, high) : 1;
+        CGFloat zoom = MIN(wide, high) > 1.05 || (upscale == kFullResolution && MAX(wide, high) < 0.95) ? MIN(wide, high) : 1;
         view.frame = NSMakeRect(frame.left * zoom / scale, frame.top * zoom / scale, client.right * zoom / scale, client.bottom * zoom / scale);
+        // Oran küsuratlıdır; kenarda ince siyah çizgi kalmasın.
+        NSRect inside = window.contentView.bounds;
+        if (fabs(view.frame.origin.x) + fabs(view.frame.origin.y) + fabs(view.frame.size.width - inside.size.width) +
+            fabs(view.frame.size.height - inside.size.height) < 2) view.frame = inside;
         if (NSIsEmptyRect(view.frame)) view.frame = window.contentView.bounds;
         view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         window.contentView.autoresizesSubviews = YES;
         [window.contentView addSubview:view];
         [(id)window windowDidDrawContent];
+        if (view == game_view) read_screen();
         // Tek satır: görüntü gelmezse ilk bakılacak yer. Testler de bunu okur.
         fprintf(stderr, "info:  kopru: pencere icerigi %s, cizim alani %s, gorunur %d\n",
                 NSStringFromRect(window.contentView.bounds).UTF8String, NSStringFromRect(view.frame).UTF8String,
@@ -377,10 +427,13 @@ static struct { double times[1000]; int count, fresh; double last, since; } fram
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
-// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3> <kare üretme 0-1> <dil: 0 Türkçe, 1 İngilizce>". Saniyede bir okunur, oyun açıkken de değişir.
+// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-4> <kare üretme 0-1> <dil: 0 Türkçe, 1 İngilizce>". Saniyede bir okunur, oyun açıkken de değişir.
 static const char *settings_file;
-static _Atomic int overlay, fps_limit, upscale, generate, english;
+static _Atomic int overlay, fps_limit, generate, english;
+static _Atomic BOOL generating;  // ara kareler gerçekten gösteriliyor
+static _Atomic double game_pixels;  // kare üretirken oyunun çizdiği kare kaç piksel
 
+#include "ekran-hesap.h"
 #include "kare.h"
 #include "kilit.h"
 #include "bozuk-sayi.h"
@@ -408,10 +461,11 @@ static void read_settings(void) {
 // Sınır varsa kareyi sırası gelene kadar beklet: ekran kartı ve işlemci dinlenir, fansız Mac daha geç ısınıp kısılır.
 static void wait_for_turn(void) {
     static double turn;
-    double limit = fps_limit;
-    // Kare üretirken oyun, ekran hızının yarısını geçmesin: fazlası gösterilemez, kareler düzensizleşir.
-    if (generate && (limit <= 0 || limit > refresh_rate() / 2)) limit = refresh_rate() / 2;
-    if (generate && queue_full) limit *= 0.98;
+    // Kare üretirken oyun, ekranın gösterebileceğinden fazlasını çizmesin: kareler düzensizleşir.
+    double limit = applied_limit(screen_hz, fps_limit, generating, game_pixels);
+    if (generating && queue_full) limit *= 0.98;
+    // 45 -> 60'ta kare hiç eksilmemeli; iki saat arasındaki fark böyle sürekli düzeltilir.
+    else if (generating && needs_resampling(screen_hz, limit)) limit *= 1.01;
     if (limit <= 0) return;
     double now = CACurrentMediaTime();
     if (turn > now) {
@@ -521,11 +575,14 @@ static id scaled_drawable(CAMetalLayer *layer, SEL name) {
         up.game = get_size(layer, name);
         up.layer = layer;
     }
-    CGFloat scale = layer.contentsScale;
+    // Wine nokta sayar; Retina ekranda büyütme gerçek piksele kadar gider (oyunun boyu değişmez).
+    BOOL scales = upscale > 0 && upscale != kFullResolution;
+    CGFloat scale = MAX(panel_scale, layer.contentsScale);
     CGSize game = up.game, window = {round(layer.bounds.size.width * scale), round(layer.bounds.size.height * scale)};
     BOOL smaller = game.width >= 320 && window.width > game.width * 1.05 && window.height > game.height * 1.05;
-    KadehFrames *maker = current_frames(layer, game, upscale > 0 && smaller ? window : game, generate && drawable_class);
-    BOOL wanted = upscale > 0 && smaller && (maker || prepare_scaler(layer.device, game, window, layer.pixelFormat));
+    KadehFrames *maker = current_frames(layer, game, scales && smaller ? window : game, generate && drawable_class);
+    generating = maker != nil;
+    BOOL wanted = scales && smaller && (maker || prepare_scaler(layer.device, game, window, layer.pixelFormat));
     CGSize target = wanted ? window : game;
     if ((wanted || maker) && layer.framebufferOnly) layer.framebufferOnly = NO;
     if (!CGSizeEqualToSize(get_size(layer, name), target)) set_size(layer, name, target);
@@ -752,6 +809,14 @@ static NSString *temperature(void) {
     return count ? [NSString stringWithFormat:@"%.0f°C", sum / count] : @"-";
 }
 
+// Seçilen değil, oyuna gerçekten uygulanan sınır.
+static NSString *limit_text(void) {
+    double limit = applied_limit(screen_hz, fps_limit, generating, game_pixels);
+    if (limit <= 0) return english ? @"none" : @"yok";
+    BOOL ours = generating && limit != fps_limit;
+    return [NSString stringWithFormat:@"%.0f%@", limit, !ours ? @"" : english ? @" (frame gen)" : @" (ara kare)"];
+}
+
 // Yalnızca detaylı gösterge: oyunun kendi payı.
 static void add_details(NSMutableArray *rows, CAMetalLayer *layer, double fps, const double *recent, int count) {
     double longest = 0, gb = 1 << 30;
@@ -779,7 +844,7 @@ static void add_details(NSMutableArray *rows, CAMetalLayer *layer, double fps, c
         [rows addObject:@[(english ? @"Swap used" : @"Diske taşan RAM"), [NSString stringWithFormat:@"%.1f GB", swap.xsu_used / gb]]];
     [rows addObject:@[(english ? @"Resolution" : @"Çözünürlük"), [NSString stringWithFormat:@"%.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height]]];
     if (up.active) [rows addObject:@[(english ? @"Upscaled to" : @"Büyütme"), [NSString stringWithFormat:@"%.0fx%.0f", up.window.width, up.window.height]]];
-    [rows addObject:@[(english ? @"FPS limit" : @"FPS sınırı"), fps_limit > 0 ? [NSString stringWithFormat:@"%d", fps_limit] : (english ? @"none" : @"yok")]];
+    [rows addObject:@[(english ? @"FPS limit" : @"FPS sınırı"), limit_text()]];
 }
 
 // Son karelerin süresi: çizgi yukarı fırlarsa takılma. Tavan 50 ms, kesik çizgiler 60 ve 30 fps.
@@ -857,6 +922,7 @@ static void show_status(CAMetalLayer *layer) {
                             NSString *key = row[0], *value = row[1];
                             if (english && [key isEqual:@"En düşük"]) key = @"Lowest";  // log satırı hep aynı dilde kalsın
                             if (english && [key isEqual:@"Isı"]) key = @"Temp";
+                            if (english && [value hasPrefix:@"%"]) value = [[value substringFromIndex:1] stringByAppendingString:@"%"];
                             NSUInteger room = MAX((NSInteger)(columns - value.length), (NSInteger)key.length + 1);
                             [all appendFormat:@"\n%@%@", [key stringByPaddingToLength:room withString:@" " startingAtIndex:0], value];
                         }
@@ -873,12 +939,12 @@ static void show_status(CAMetalLayer *layer) {
                     box.geometryFlipped = !down;
                     box.frame = CGRectMake(game.bounds.size.width - width - 26, down ? 10 : game.bounds.size.height - 10 - total, width + 16, total);
                     label.string = title;
-                    label.contentsScale = game.contentsScale;
+                    label.contentsScale = screen_scale;
                     label.frame = CGRectMake(8, 2, width + 2, height + 2);
                     graph.hidden = guides.hidden = !graphHeight;
                     if (graphHeight) {
                         graph.frame = guides.frame = CGRectMake(8, height + 6, width, graphHeight);
-                        graph.contentsScale = game.contentsScale;
+                        graph.contentsScale = screen_scale;
                         graph.path = frame_graph(recent.bytes, count, width, graphHeight);
                         CGMutablePathRef lines = CGPathCreateMutable();
                         for (int target = 30; target <= 60; target += 30) {
@@ -904,7 +970,10 @@ static void *get_metal_layer(NSView *view) {
     __block CALayer *layer = nil;
     on_main(^{
         layer = view.layer;
-        if (settings_file && [layer isKindOfClass:[CAMetalLayer class]]) show_status((CAMetalLayer *)layer);
+        if (settings_file && [layer isKindOfClass:[CAMetalLayer class]]) {
+            follow_screen(view);
+            show_status((CAMetalLayer *)layer);
+        }
     });
     return layer;
 }
@@ -915,6 +984,7 @@ static void release_metal_view(NSView *view) {
         return;
     }
     on_main(^{
+        if (view == game_view) game_view = nil;
         [view removeFromSuperview];
         [view release];
     });

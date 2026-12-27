@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
         if (!setup || ![processor startSessionWithConfiguration:setup error:NULL]) return 3;
 
         VTFrameProcessorFrame *(^frame)(CVPixelBufferRef, long long) = ^(CVPixelBufferRef buffer, long long time) {
-            return [[VTFrameProcessorFrame alloc] initWithBuffer:buffer presentationTimeStamp:CMTimeMake(time, 120)];
+            return [[VTFrameProcessorFrame alloc] initWithBuffer:buffer presentationTimeStamp:CMTimeMake(time, 240)];
         };
         static CVPixelBufferRef from[kSourceCount], to[kMiddleCount];
         struct kare_hello hello = {0};
@@ -45,22 +45,22 @@ int main(int argc, char **argv) {
             hello.middle[i] = IOSurfaceGetID(CVPixelBufferGetIOSurface(to[i]));
         }
         __block long long time = 0;
-        BOOL (^work)(int, int, int) = ^(int before, int after, int middle) {
-            time += 2;
+        BOOL (^work)(int, int, int, int) = ^(int before, int after, int middle, int quarter) {
+            time += 4;
             VTLowLatencyFrameInterpolationParameters *job = [[VTLowLatencyFrameInterpolationParameters alloc]
-                initWithSourceFrame:frame(from[after], time) previousFrame:frame(from[before], time - 2)
-                 interpolationPhase:@[@0.5] destinationFrames:@[frame(to[middle], time - 1)]];
+                initWithSourceFrame:frame(from[after], time) previousFrame:frame(from[before], time - 4)
+                 interpolationPhase:@[@(quarter / 4.0)] destinationFrames:@[frame(to[middle], time - 4 + quarter)]];
             return (BOOL)(job && [processor processWithParameters:job error:NULL]);
         };
         // İlk işlem yavaştır; oyun beklemesin diye hazırım demeden önce yap.
-        if (!work(0, 1, 0)) return 5;
+        if (!work(0, 1, 0, 2)) return 5;
         if (write(0, &hello, sizeof hello) != sizeof hello) return 0;
 
         struct kare_job job;
         while (read(0, &job, sizeof job) == sizeof job) {
             @autoreleasepool {
-                if (job.before >= kSourceCount || job.after >= kSourceCount || job.middle >= kMiddleCount) return 6;
-                uint8_t done = work(job.before, job.after, job.middle);
+                if (job.before >= kSourceCount || job.after >= kSourceCount || job.middle >= kMiddleCount || job.quarter < 1 || job.quarter > 3) return 6;
+                uint8_t done = work(job.before, job.after, job.middle, job.quarter);
                 if (write(0, &done, 1) != 1) break;
             }
         }

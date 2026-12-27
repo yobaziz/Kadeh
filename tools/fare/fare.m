@@ -6,7 +6,7 @@ __attribute__((constructor)) static void start(void) {
     for (int i = 0; i < 3; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (3 + i) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         for (NSWindow *window in NSApp.windows) {
             NSSize size = window.frame.size;
-            if (!window.visible || size.width < NSScreen.mainScreen.frame.size.width * 0.9) continue;
+            if (!window.visible || size.width < window.screen.frame.size.width * 0.9) continue;
             NSPoint at = {size.width * points[i][0], size.height * (1 - points[i][1])};
             for (int k = 0; k < 3; k++) {
                 NSEventType type = k == 0 ? NSEventTypeMouseMoved : k == 1 ? NSEventTypeLeftMouseDown : NSEventTypeLeftMouseUp;

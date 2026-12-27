@@ -19,12 +19,12 @@ static int load_bridge(void *args) {
 
 // "Büyütme" ayarı: oyun ekranın yüzde kaçında çizsin? Kadeh'in ayar dosyasındaki üçüncü sayı (bkz. tools/kopru).
 static int screen_percent(void *args) {
-    static const int percent[] = {0, 83, 67, 53};  // kapalı, kalite, dengeli, performans
+    static const int percent[] = {0, 83, 67, 53, 200};  // kapalı, kalite, dengeli, performans, tam çözünürlük (en çok iki katı)
     int skip, mode = 0;
     const char *path = getenv("KADEH_AYAR");
     FILE *file = path ? fopen(path, "r") : NULL;
     if (file) {
-        if (fscanf(file, "%d %d %d", &skip, &skip, &mode) != 3 || mode < 0 || mode > 3) mode = 0;
+        if (fscanf(file, "%d %d %d", &skip, &skip, &mode) != 3 || mode < 0 || mode > 4) mode = 0;
         fclose(file);
     }
     *(int *)args = percent[mode];

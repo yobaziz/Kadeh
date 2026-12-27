@@ -124,55 +124,87 @@ static BOOL is_game(char *exe) {
     return !contains(path, "\\steam\\") || contains(path, "\\steamapps\\common\\");
 }
 
-// Wine ekran kipini yalnızca oyuna değişmiş gibi göstersin, Mac'in gerçek çözünürlüğüne dokunmasın.
+// HKCU altında path anahtarına EmulateModeset yazar. Yol kısa parçalarla verilir: eksik anahtarlar sırayla açılır.
 // user32 yüklenmeden önce yazılmalı; Wine bunu süreç başında bir kez okur.
-static BOOL emulate_modes(void) {
-    HANDLE user, key;
-    OBJECT_ATTRIBUTES at;
-    UNICODE_STRING name;
-    static const WCHAR path[] = L"Software\\Wine\\X11 Driver", value[] = L"EmulateModeset", yes[] = L"Y";
-    if (RtlOpenCurrentUser(KEY_ALL_ACCESS, &user)) return FALSE;
-    RtlInitUnicodeString(&name, path);
-    InitializeObjectAttributes(&at, &name, 0, user, NULL);
-    BOOL done = FALSE;
-    if (!NtCreateKey(&key, KEY_ALL_ACCESS, &at, 0, NULL, 0, NULL)) {
-        RtlInitUnicodeString(&name, value);
-        done = !NtSetValueKey(key, &name, 0, REG_SZ, yes, sizeof(yes));
+static BOOL write_emulate(const WCHAR *const *path, const WCHAR *yes_no) {
+    static const WCHAR value[] = L"EmulateModeset";
+    HANDLE key, next;
+    if (RtlOpenCurrentUser(KEY_ALL_ACCESS, &key)) return FALSE;
+    for (; *path; path++) {
+        OBJECT_ATTRIBUTES at;
+        UNICODE_STRING name;
+        RtlInitUnicodeString(&name, *path);
+        InitializeObjectAttributes(&at, &name, 0, key, NULL);
+        LONG failed = NtCreateKey(&next, KEY_ALL_ACCESS, &at, 0, NULL, 0, NULL);
         NtClose(key);
+        if (failed) return FALSE;
+        key = next;
     }
-    NtClose(user);
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, value);
+    BOOL done = !NtSetValueKey(key, &name, 0, REG_SZ, yes_no, 2 * sizeof(WCHAR));
+    NtClose(key);
     return done;
+}
+
+// Wine ekran kipini yalnızca oyuna değişmiş gibi göstersin, Mac'in gerçek çözünürlüğüne dokunmasın.
+static BOOL emulate_modes(void) {
+    static const WCHAR *const path[] = {L"Software\\Wine\\X11 Driver", NULL};
+    return write_emulate(path, L"Y");
+}
+
+// Ekran kiplerinin listesini masaüstü süreci (explorer.exe) çıkarır. Aynı ayarla açılırsa Mac'te görünenden büyük kipleri
+// listeye almaz ve "Tam" çalışmaz; ayar ona özel kapatılır.
+static void keep_real_modes(void) {
+    static const WCHAR *const path[] = {L"Software\\Wine\\AppDefaults", L"explorer.exe", L"X11 Driver", NULL};
+    write_emulate(path, L"N");
 }
 
 static int screen_percent;
 static BYTE *entry, entry_bytes[14];
 
-static void shrink_screen(void) {
-    static const WCHAR dll[] = L"user32.dll";
-    UNICODE_STRING name;
-    HMODULE user32;
-    BOOL (WINAPI *list)(const WCHAR *, DWORD, DEVMODEW *);
-    LONG (WINAPI *change)(const WCHAR *, DEVMODEW *, HWND, DWORD, void *);
-    ANSI_STRING a = {20, 21, "EnumDisplaySettingsW"}, b = {24, 25, "ChangeDisplaySettingsExW"};
-    RtlInitUnicodeString(&name, dll);
-    if (LdrLoadDll(NULL, 0, &name, &user32) || LdrGetProcedureAddress(user32, &a, 0, (void **)&list) ||
-        LdrGetProcedureAddress(user32, &b, 0, (void **)&change)) return;
+typedef BOOL (WINAPI *list_modes_t)(const WCHAR *, DWORD, DEVMODEW *);
+typedef BOOL (WINAPI *list_screens_t)(const WCHAR *, DWORD, DISPLAY_DEVICEW *, DWORD);
+typedef LONG (WINAPI *change_mode_t)(const WCHAR *, DEVMODEW *, HWND, DWORD, void *);
+
+// Ekranın kiplerinden, asıl boyun screen_percent kadarına en uygun olanı seçer.
+static void resize_screen(const WCHAR *screen, list_modes_t list, change_mode_t change) {
     DEVMODEW full = {0}, best = {0}, mode = {.dmSize = sizeof(mode)};
     // Kayıtlı kip: başka bir oyun ekranı şu an küçük gösteriyor olsa bile asıl boy
     full.dmSize = sizeof(full);
-    if (!list(NULL, ENUM_REGISTRY_SETTINGS, &full) || !full.dmPelsHeight) return;
+    if (!list(screen, ENUM_REGISTRY_SETTINGS, &full) || !full.dmPelsHeight) return;
+    // Tam çözünürlük: Wine Retina ekranı yarı boyda sayar; oyuna panelin asıl boyu gösterilir. Öbür ekranlarda daha büyüğü yoktur.
+    BOOL larger = screen_percent > 100;
     int target = full.dmPelsHeight * screen_percent / 100, closest = 1 << 30;
-    for (DWORD i = 0; list(NULL, i, &mode); i++) {
-        // Aynı biçimde (16:9 gibi) ve gerçekten küçük olanlardan hedefe en yakını
+    for (DWORD i = 0; list(screen, i, &mode); i++) {
+        // Aynı biçimde (16:9 gibi) ve gerçekten küçük (ya da büyük) olanlardan hedefe en yakını
         int skew = (int)(mode.dmPelsWidth * full.dmPelsHeight) - (int)(mode.dmPelsHeight * full.dmPelsWidth);
         int distance = (int)mode.dmPelsHeight - target;
         if (skew < 0) skew = -skew;
+        if (larger ? distance > 0 || mode.dmPelsHeight <= full.dmPelsHeight : mode.dmPelsHeight >= full.dmPelsHeight) continue;
         if (distance < 0) distance = -distance;
-        if (mode.dmPelsHeight >= full.dmPelsHeight || skew > (int)(full.dmPelsWidth * full.dmPelsHeight / 100)) continue;
+        if (skew > (int)(full.dmPelsWidth * full.dmPelsHeight / 100)) continue;
         if (distance < closest || (distance == closest && mode.dmDisplayFrequency > best.dmDisplayFrequency)) closest = distance, best = mode;
     }
     // CDS_FULLSCREEN: program kapanınca Wine eski hâline kendisi döndürür.
-    if (best.dmPelsWidth) change(NULL, &best, NULL, CDS_FULLSCREEN, NULL);
+    if (best.dmPelsWidth) change(screen, &best, NULL, CDS_FULLSCREEN, NULL);
+}
+
+// Oyun hangi ekranda açılacak ya da nereye taşınacak bilinmez: hepsi ayarlanır.
+static void resize_screens(void) {
+    static const WCHAR dll[] = L"user32.dll";
+    UNICODE_STRING name;
+    HMODULE user32;
+    list_modes_t list;
+    list_screens_t screens;
+    change_mode_t change;
+    ANSI_STRING a = {20, 21, "EnumDisplaySettingsW"}, b = {24, 25, "ChangeDisplaySettingsExW"}, c = {19, 20, "EnumDisplayDevicesW"};
+    RtlInitUnicodeString(&name, dll);
+    if (LdrLoadDll(NULL, 0, &name, &user32) || LdrGetProcedureAddress(user32, &a, 0, (void **)&list) ||
+        LdrGetProcedureAddress(user32, &b, 0, (void **)&change) || LdrGetProcedureAddress(user32, &c, 0, (void **)&screens)) return;
+    DISPLAY_DEVICEW screen = {.cb = sizeof(screen)};
+    for (DWORD i = 0; i < 8 && screens(NULL, i, &screen, 0); i++)
+        if (screen.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) resize_screen(screen.DeviceName, list, change);
 }
 
 // Programın ilk komutunun yerine geçer: ekranı ayarlar, asıl komutu geri koyar ve programı başlatır.
@@ -184,15 +216,17 @@ static DWORD WINAPI first_step(void *peb) {
     for (unsigned i = 0; i < sizeof(entry_bytes); i++) entry[i] = entry_bytes[i];
     NtProtectVirtualMemory((HANDLE)-1, &page, &size, old, &old);
     NtFlushInstructionCache((HANDLE)-1, entry, sizeof(entry_bytes));
-    shrink_screen();
+    resize_screens();
     volatile DWORD result = ((DWORD (WINAPI *)(void *))entry)(peb);
     return result;
 }
 
 static void prepare_small_screen(char *exe) {
+    if (contains(&NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters->ImagePathName, "\\windows\\explorer.exe") ||
+        contains(&NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters->ImagePathName, "\\system32\\explorer.exe")) keep_real_modes();
     if (!headers(exe)->OptionalHeader.AddressOfEntryPoint || !is_game(exe)) return;
     unix_call(self, kScreenPercent, &screen_percent);
-    if (screen_percent <= 0 || screen_percent >= 100 || !emulate_modes()) return;
+    if (screen_percent <= 0 || !emulate_modes()) return;
     entry = (BYTE *)exe + headers(exe)->OptionalHeader.AddressOfEntryPoint;
     static const BYTE jump[6] = {0xff, 0x25, 0, 0, 0, 0};  // jmp [hemen sonraki adres]
     void *page = entry, *target = first_step;

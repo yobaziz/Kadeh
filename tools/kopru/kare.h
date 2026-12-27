@@ -32,20 +32,11 @@ static _Atomic int frames_shown;  // ekrana giden kareler, gösterge için
     double finished;          // sıradaki karenin çizimi ne zaman bitti
     dispatch_queue_t clock;   // kareleri tam zamanında gösteren sıra
     double ticks;             // bir saniye kaç mach tıkı
-    double period;            // ekranın iki yenilenmesi arası
+    double hz, period;        // pencerenin ekranı: hızı ve iki yenilenmesi arası
+    BOOL resamples;           // ekran, oyunun iki katından yavaş (45 -> 60): bkz. runResampled
     _Atomic double seen;      // son ara karenin ekrana çıktığı an
 }
 @end
-
-static double refresh_rate(void) {
-    static double rate;
-    if (!rate) {
-        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
-        rate = CGDisplayModeGetRefreshRate(mode) ?: 60;
-        CGDisplayModeRelease(mode);
-    }
-    return rate;
-}
 
 static NSString *const kShaders =
     @"#include <metal_stdlib>\n"
@@ -164,7 +155,7 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     return to_luma && to_chroma && to_rgb && queue;
 }
 
-- (id)initWithLayer:(CAMetalLayer *)aLayer game:(CGSize)aGame window:(CGSize)aWindow {
+- (id)initWithLayer:(CAMetalLayer *)aLayer game:(CGSize)aGame window:(CGSize)aWindow hz:(double)aRate resamples:(BOOL)resample {
     if (!(self = [super init])) return nil;
     layer = [aLayer retain];
     device = [aLayer.device retain];
@@ -172,7 +163,9 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     game = aGame;
     window = aWindow;
     helper = -1;
-    period = 1 / refresh_rate();
+    hz = aRate;
+    period = 1 / hz;
+    resamples = resample;
     mach_timebase_info_data_t base;
     mach_timebase_info(&base);
     ticks = 1e9 * base.denom / base.numer;
@@ -287,12 +280,12 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
     id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];
     [copy copyFromTexture:image toTexture:target.texture];
     [copy endEncoding];
-    if (number >= 0) {
+    if (number >= 0 || resamples) {
         double start = finished;
         [target addPresentedHandler:^(id<MTLDrawable> done) { 
             if (done.presentedTime <= 0) return;
             self->seen = done.presentedTime;
-            queue_full = done.presentedTime - start > self->period * 2.8;
+            if (!self->resamples) queue_full = done.presentedTime - start > self->period * 2.8;
         }];
     }
     if (at <= 0) [commands presentDrawable:target];
@@ -313,6 +306,68 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
 // Ekranın yenilenme anlarından en yakını.
 - (double)onGrid:(double)time { return seen + round((time - seen) / period) * period; }
 
+// İki kare arasında, quarter/4 noktasında yeni kare ister.
+- (BOOL)make:(int)number from:(int)a to:(int)b at:(int)quarter {
+    struct kare_job job = {a, b, number, quarter};
+    uint8_t done = 0;
+    if (send(helper, &job, sizeof job, 0) == sizeof job && recv(helper, &done, 1, MSG_WAITALL) == 1) return done;
+    fprintf(stderr, "info:  kopru: kare uretme durdu\n");
+    [self stop];
+    return NO;
+}
+
+// 45 -> 60 gibi: ekranın her yenilenmesi için oyunun o andaki hâli gösterilir. Tam 45'te dörtlü düzen:
+// asıl kare, sonra iki kare arasının 3/4, 2/4 ve 1/4 noktaları. Oyun daha yavaşsa ilerleme de küçülür.
+- (void)runResampled {
+    int a = -1, b = -1, number = 0;
+    double place = 0, last = 0, step = 0, next = 0;  // place: a (0) ile b (1) arasında neredeyiz
+    double cost = period;  // bir ara kare en çok ne kadar sürüyor
+    BOOL behind = NO;
+    while (!stopped) {
+        @autoreleasepool {
+            // Ancak yetişecek kadar önden hazırla: fazlası gecikme olur.
+            double early = next + period - cost - period * 1.3 - CACurrentMediaTime();
+            if (next && early > 0) mach_wait_until(mach_absolute_time() + (uint64_t)(MIN(early, 0.1) * ticks));
+            place += advance_per_refresh(period, step, behind);
+            while (!stopped && (b < 0 || place > 0.99)) {
+                pthread_mutex_lock(&lock);
+                while (!stopped && !waiting_count) pthread_cond_wait(&changed, &lock);
+                if (stopped) { pthread_mutex_unlock(&lock); break; }
+                int slot = waiting[0].slot;
+                double time = waiting[0].time;
+                memmove(waiting, waiting + 1, --waiting_count * sizeof waiting[0]);
+                behind = waiting_count > 0;
+                pthread_cond_broadcast(&changed);
+                pthread_mutex_unlock(&lock);
+                // Kareler sırada bekliyorsa oyunu kıl payı yavaşlat, yoksa kıl payı hızlandır (bkz. wait_for_turn).
+                queue_full = CACurrentMediaTime() - time > period * 0.4;
+                double gap = time - last;
+                last = finished = time;
+                [self freeSlot:a];
+                a = b;
+                b = slot;
+                if (a < 0 || gap > 0.1) {  // başlangıç ya da duraklama: ara kare üretme, yenisini olduğu gibi göster
+                    step = 0;
+                    place = 1;
+                    break;
+                }
+                step = step ? step * 0.9 + gap * 0.1 : gap;
+                place = MAX(place - 1, 0);
+            }
+            if (stopped) break;
+            int quarter = (int)lround(place * 4);
+            double now = CACurrentMediaTime(), begun = now;
+            BOOL made = quarter > 0 && quarter < 4 && [self make:number from:a to:b at:quarter];
+            now = CACurrentMediaTime();
+            cost = MIN(MAX(cost * 0.995, now - begun), period * 2);
+            next = next && seen ? [self onGrid:next + period] : 0;
+            if (seen && next < now + period * 0.8) next = [self onGrid:now + period * 1.5];
+            [[self show:made ? nil : slots[quarter < 2 ? a : b] middle:made ? number : -1 at:next] waitUntilScheduled];
+            if (made) number = (number + 1) % kMiddleCount;
+        }
+    }
+}
+
 - (void)run {
     @autoreleasepool {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
@@ -321,6 +376,7 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
         fprintf(stderr, "info:  kopru: kare uretme %.0fx%.0f -> %.0fx%.0f %s\n", game.width, game.height, window.width, window.height,
                 ready ? "hazir" : "kurulamadi");
     }
+    if (resamples) [self runResampled];
     int before = -1, number = 0;
     double last = 0, step = 0, next = 0;
     while (1) {
@@ -346,12 +402,7 @@ static void draw_into(id<MTLCommandBuffer> commands, id<MTLRenderPipelineState> 
             if (!steady || behind) next = 0;
             BOOL full = step / 2 < period * 1.2;  // ekranın son hızı: kareler arka arkaya dizilir, takvim gerekmez
             if (steady) {
-                struct kare_job job = {before, slot, number};
-                uint8_t done = 0;
-                if (send(helper, &job, sizeof job, 0) != sizeof job || recv(helper, &done, 1, MSG_WAITALL) != 1) {
-                    fprintf(stderr, "info:  kopru: kare uretme durdu\n");
-                    [self stop];
-                } else if (done) {
+                if ([self make:number from:before to:slot at:2]) {
                     // Daha yavaşsa araları eşit tut: düzenli bir takvim, oyunun küçük sapmalarını yavaşça izler.
                     double soon = CACurrentMediaTime() + period * 1.6, turns = step / period, half = step / 2;
                     if (fabs(turns / 2 - round(turns / 2)) < 0.08) {
@@ -397,7 +448,11 @@ static void drop_frames(void) {
 // Oyunun çizdiği iş parçacığında. Kullanıma hazır düzenek ya da nil (kapalı, hazırlanıyor, desteklenmiyor).
 static KadehFrames *current_frames(CAMetalLayer *layer, CGSize game, CGSize window, BOOL wanted) {
     MTLPixelFormat format = raw_format(layer.pixelFormat);
-    if (frames && (!wanted || frames->layer != layer || frames->format != layer.pixelFormat || !CGSizeEqualToSize(frames->game, game) ||
+    // Pencere başka ekrana geçtiyse ya da sınır değiştiyse düzenek o ekrana göre yeniden kurulur.
+    double hz = screen_hz;
+    BOOL resample = needs_resampling(hz, applied_limit(hz, fps_limit, 1, game.width * game.height));
+    if (wanted) game_pixels = game.width * game.height;
+    if (frames && (!wanted || frames->hz != hz || frames->resamples != resample || frames->layer != layer || frames->format != layer.pixelFormat || !CGSizeEqualToSize(frames->game, game) ||
                    !CGSizeEqualToSize(frames->window, window))) drop_frames();
     if (!wanted) { refused = 0; return nil; }
     if (game.width < 320) return nil;
@@ -413,7 +468,7 @@ static KadehFrames *current_frames(CAMetalLayer *layer, CGSize game, CGSize wind
         if (!CGSizeEqualToSize(last, game)) last = game, since = now;
         if (now - since < 1) return nil;
         game_sync = layer.displaySyncEnabled;
-        frames = [[KadehFrames alloc] initWithLayer:layer game:game window:window];
+        frames = [[KadehFrames alloc] initWithLayer:layer game:game window:window hz:hz resamples:resample];
         [frames retain];  // run bitene kadar kendi iş parçacığının
     }
     if (!frames->ready || frames->stopped) return nil;
