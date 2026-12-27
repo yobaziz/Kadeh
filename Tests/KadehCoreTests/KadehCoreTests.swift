@@ -382,3 +382,10 @@ func ornekler() throws {
         #expect(try Data(contentsOf: lib.appending(path: "libMoltenVK-asil.dylib")) == real)
     }
 }
+
+@Test func steamSchedulingSettingIsRecognised() {
+    let key = #"[System\\ControlSet001\\Control\\GraphicsDrivers] 1798298017"#, other = "\n\n[System\\\\Baska] 1\n"
+    #expect(!BottleStore.schedulingIsOff(""))
+    #expect(!BottleStore.schedulingIsOff(key + other + #""HwSchMode"=dword:00000001"#))
+    #expect(BottleStore.schedulingIsOff(key + "\n#time=1\n" + #""HwSchMode"=dword:00000001"# + other))
+}

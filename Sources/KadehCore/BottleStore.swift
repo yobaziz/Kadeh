@@ -343,12 +343,25 @@ public final class BottleStore {
         // d3d11 ve dxgi: klasöründe DXMT varsa onu kullansın (bkz. prepareSteamInterface), yoksa her zamanki gibi.
         for (name, value) in [("dcomp", ""), ("d3d11", "native,builtin"), ("dxgi", "native,builtin")]
         where !section.contains("\"\(name)\"=\"\(value)\"") {
-            let code = try await wine.run(wine.loader, [
-                "reg", "add", #"HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides"#,
-                "/v", name, "/t", "REG_SZ", "/d", value, "/f",
-            ], prefix: bottle.url, log: log)
-            guard code == 0 else { throw KadehError.steamSetup(code) }
+            try await addToRegistry(#"HKCU\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides"#, name, "REG_SZ", value, in: bottle, log: log)
         }
+        // Steam oyunlara ekran kartında öncelik vermek ister; bunun işlevi Wine'da yok, servis çöker, Steam sonsuza dek bekler
+        // ve Shift+Tab'da oyunla birlikte donar. 1 = "donanım sıralaması kapalı": Steam o zaman hiç denemez.
+        let system = (try? String(contentsOf: bottle.url.appending(path: "system.reg"), encoding: .utf8)) ?? ""
+        if !Self.schedulingIsOff(system) {
+            try await addToRegistry(#"HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers"#, "HwSchMode", "REG_DWORD", "1", in: bottle, log: log)
+        }
+    }
+
+    nonisolated static func schedulingIsOff(_ registry: String) -> Bool {
+        guard let start = registry.range(of: #"\\Control\\GraphicsDrivers]"#) else { return false }
+        let rest = registry[start.upperBound...]
+        return rest[..<(rest.range(of: "\n[")?.lowerBound ?? rest.endIndex)].contains(#""HwSchMode"=dword:00000001"#)
+    }
+
+    private func addToRegistry(_ key: String, _ name: String, _ type: String, _ value: String, in bottle: Bottle, log: URL?) async throws {
+        let code = try await wine.run(wine.loader, ["reg", "add", key, "/v", name, "/t", type, "/d", value, "/f"], prefix: bottle.url, log: log)
+        guard code == 0 else { throw KadehError.steamSetup(code) }
     }
 
     /// Bottle içindeki bütün Windows programlarını kapatır.

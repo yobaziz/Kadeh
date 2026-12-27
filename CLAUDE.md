@@ -124,6 +124,8 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
   1. `steamwebhelper.exe` için `dcomp` kapalı (kayıt defteri, `AppDefaults`). Yoksa GPU süreci 3 kez çöküp vazgeçiyor.
   2. `setup-dxmt.sh` DXMT'nin 64 bit `d3d11.dll` dosyasındaki "başka süreç" reddini atlar (6 bayt, sürüme özel, uymazsa durur).
   3. Köprü görüntüyü CAContext ile dışa verir, Wine'ın kendi `WM_MACDRV_CREATE_REMOTE_LAYER` mesajıyla pencerenin sahibine gösterir.
+- **Shift+Tab donması (her oyun, iki çevirmen):** Steam motoru, oyuna ekran kartı önceliği vermek için SteamService'e `D3DKMTSetProcessSchedulingPriorityClass` çağırtır. Wine 11.16'da bu işlev yok, servis çöker, motor cevabı sonsuza dek bekler; oyun Steam'e bir şey sorunca (Shift+Tab) o da donar. Logda işareti: "unimplemented function GDI32.dll.D3DKMTSetProcessSchedulingPriorityClass". `applySteamFix` kayıt defterine `HwSchMode=1` yazar, Steam o zaman hiç denemez.
+- Donmuş Steam oyununa bakmak için: `winedbg --command "info threads"`, sonra dosyadan `attach 0x..`, `bt 0x..`, `detach`.
 - Retina modu (Wine `RetinaMode`) bu yolda hesaba katılmadı; açılırsa yerleşim kayabilir.
 - Örnek projenin yolu (steamwebhelper'ı sarmalayıcıyla değiştirip `--single-process`) kullanılmadı: her Steam güncellemesinde bozulabilir.
 - Güncellemeye dayanıklılık (`SteamCare.swift`): Steam açılmadan önce, son iki arayüz açılışı çökmesizse o sürüm `<bottle>/steam-yedek/<sürüm>` içine APFS kopyasıyla yedeklenir (en yeni 2 sürüm). "Onar" arayüz dosyalarını siler, Steam kendi paketinden geri koyar. "Çalışan Sürüme Dön" yedeği koyar ve `steam.cfg` ile güncellemeyi kilitler; "Onar" kilidi açar. `steamapps`, `userdata`, `config` hiçbir adımda değişmez.
