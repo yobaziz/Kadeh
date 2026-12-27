@@ -120,7 +120,10 @@ struct Wine: Sendable {
         // Köprü bu dosyayı oyun açıkken de okur: gösterge ve fps sınırı.
         env["KADEH_AYAR"] = gameSettings.path
         // Mac'e kendiliğinden kısayol eklemesin.
-        env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
+        // vulkan-1: bottle'da asıl yükleyici varsa o, yoksa Wine'ınki (bkz. installVulkanLoader).
+        env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;vulkan-1=n,b"
+        // Steam'in çizim kodu kaydeden katmanı; burada işe yaramaz, oyunu yavaşlatır ve diske yazar.
+        env["DISABLE_VK_LAYER_VALVE_steam_fossilize_1"] = "1"
         return env
     }
 
@@ -194,6 +197,14 @@ struct Wine: Sendable {
                 }
             }
         }
+    }
+
+    /// Steam arayüzü (Shift+Tab) Vulkan oyunlarına "katman" olarak girer; Wine'ın vulkan-1.dll'i katman yüklemez.
+    /// Steam'in kendi klasöründe Khronos'un asıl yükleyicisi var, bottle'a o kopyalanır. O da çizimi Wine'ınkine verir.
+    func installVulkanLoader(steam: URL, windows: URL) throws {
+        let source = steam.appending(path: "bin/cef/cef.win64/vulkan-1.dll")
+        guard FileManager.default.fileExists(atPath: source.path) else { return }
+        try copy(source, to: windows.appending(path: "system32/vulkan-1.dll"))
     }
 
     private func copy(_ source: URL, to target: URL) throws {

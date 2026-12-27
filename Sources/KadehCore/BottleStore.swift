@@ -300,6 +300,8 @@ public final class BottleStore {
             // Yedek alınamazsa Steam yine de açılsın.
             await Task.detached { try? care.backUpIfHealthy() }.value
             try wine.prepareSteamInterface(graphics, steam: folder)
+            // Olmazsa yalnız Vulkan oyunlarında Steam arayüzü gelmez; Steam yine de açılsın.
+            try? wine.installVulkanLoader(steam: folder, windows: bottle.url.appending(path: "drive_c/windows"))
         }
         let logSize = care.logSize
         let run = try launch([bottle.steam.path], title: Self.steamTitle, in: bottle,

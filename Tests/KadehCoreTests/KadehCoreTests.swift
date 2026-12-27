@@ -389,3 +389,17 @@ func ornekler() throws {
     #expect(!BottleStore.schedulingIsOff(key + other + #""HwSchMode"=dword:00000001"#))
     #expect(BottleStore.schedulingIsOff(key + "\n#time=1\n" + #""HwSchMode"=dword:00000001"# + other))
 }
+
+@Test func vulkanLoaderComesFromSteam() throws {
+    let files = FileManager.default, root = files.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? files.removeItem(at: root) }
+    let steam = root.appending(path: "Steam"), windows = root.appending(path: "windows"), wine = Wine(paths: testPaths(root))
+    let target = windows.appending(path: "system32/vulkan-1.dll"), cef = steam.appending(path: "bin/cef/cef.win64")
+    for folder in [cef, target.deletingLastPathComponent()] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+    try Data("wine".utf8).write(to: target)
+    try wine.installVulkanLoader(steam: steam, windows: windows)
+    #expect(try Data(contentsOf: target) == Data("wine".utf8))
+    try Data("asil".utf8).write(to: cef.appending(path: "vulkan-1.dll"))
+    try wine.installVulkanLoader(steam: steam, windows: windows)
+    #expect(try Data(contentsOf: target) == Data("asil".utf8))
+}

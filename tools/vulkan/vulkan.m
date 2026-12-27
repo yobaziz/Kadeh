@@ -8,7 +8,20 @@
 #import <Metal/Metal.h>
 #include <objc/runtime.h>
 
+// Çeviride değişkenle yapısı aynı adı alınca ("auto& a = *(const device a* )...") Metal derlemiyor. Steam arayüzünün
+// Vulkan çizim kodu böyle; derlenmeyince oyunun penceresi de açılmıyor. Başına "struct" koymak yeter.
+static NSString *fix_names(NSString *source) {
+    if (![source containsString:@" auto& "]) return source;
+    static NSRegularExpression *same;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        same = [[NSRegularExpression alloc] initWithPattern:@"( auto& (\\w+) = \\*\\((?:const )?(?:device|constant) )(\\2\\* \\))" options:0 error:nil];
+    });
+    return [same stringByReplacingMatchesInString:source options:0 range:NSMakeRange(0, source.length) withTemplate:@"$1struct $3"];
+}
+
 static NSString *fix(NSString *source) {
+    source = fix_names(source);
     // Aranan kod ~4,5 bin harf. Büyükleri boşuna tarama.
     if (source.length > 20000 || ![source containsString:@"usage_write_bit"] || ![source containsString:@"if (cluster_thread_group_index == 0u)"]) return source;
     fprintf(stderr, "info:  vulkan: Godot isik hucreleri duzeltildi\n");
