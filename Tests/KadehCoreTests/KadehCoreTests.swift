@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import KadehCore
@@ -298,9 +299,36 @@ func d3dMetal() async throws {
     let rates = doubled.text.matches(of: /FPS (\d+)>(\d+)/).compactMap { match in Int(match.1).flatMap { a in Int(match.2).map { (a, $0) } } }
     #expect(rates.suffix(3).allSatisfy { $0.1 >= $0.0 * 3 / 2 } && rates.count >= 3, "\(rates)")
     #expect(try await waitUntil(5) { (try? Process.run(URL(filePath: "/usr/bin/pgrep"), arguments: ["-x", "kadeh-kare"])).map { $0.waitUntilExit(); return $0.terminationStatus == 1 } ?? false })
-    store.generatesFrames = false
-    store.overlay = .medium
     store.fpsLimit = 0
+
+    // Bağlı her ekranda: büyütme panelin gerçek pikseline gider, kare üretme o ekranın hızına uyar.
+    let scene = URL(filePath: #filePath).appending(path: "../../../tools/ekran/ekran.exe").standardized
+    let screens = NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }
+    store.upscaling = .performance
+    for (index, screen) in screens.enumerated() {
+        let hz = screen.maximumFramesPerSecond, shown = Screen(name: "", hz: hz, width: Int(screen.frame.width), height: Int(screen.frame.height),
+                                                               scale: Int(screen.backingScaleFactor)).generatedFrames(upscaling: .performance, limit: 0)?.shown ?? 0
+        let run = try store.launch([scene.path, "7", "\(index)"], title: "ekran\(index)", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(run.text.contains("TAMAM"), "\(run.text)")
+        let up = try #require(run.text.matches(of: /buyutme \d+x\d+ -> (\d+)x\d+ MetalFX/).last.flatMap { Int($0.1) }, "\(run.text)")
+        #expect(screen.backingScaleFactor > 1 ? up > Int(screen.frame.width * 1.2) : abs(up - Int(screen.frame.width)) < 3, "\(up)")
+        let last = try #require(run.text.matches(of: /FPS \d+>(\d+)/).last.flatMap { Int($0.1) }, "\(run.text)")
+        #expect(abs(last - shown) <= shown / 10, "\(hz) Hz: \(last), beklenen \(shown)")
+    }
+    store.generatesFrames = false
+    // Tam: Retina ekranda oyun, macOS'un gösterdiğinden büyük çizer; öbür ekranlarda aynı kalır. Kayıtlı ayar bunu bozmamalı.
+    await store.stop(bottle)
+    #expect(try await waitUntil(15) { store.busy.isEmpty })
+    store.upscaling = .full
+    for (index, screen) in screens.enumerated() {
+        let run = try store.launch([scene.path, "2", "\(index)"], title: "tam\(index)", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        let drawn = try #require(run.text.matches(of: /cizim (\d+)x\d+/).last.flatMap { Int($0.1) }, "\(run.text)")
+        #expect(screen.backingScaleFactor > 1 ? drawn > Int(screen.frame.width * 1.2) : drawn == Int(screen.frame.width), "\(drawn)")
+    }
+    store.upscaling = .off
+    store.overlay = .medium
 
     // Steam arayüzü dosyaları: D3DMetal'de yerine konur, DXMT'de kaldırılır, Steam'in kendi dosyasına dokunulmaz.
     let wine = Wine(paths: testPaths(root)), steam = root.appending(path: "Steam")

@@ -142,6 +142,7 @@ private struct BottleView: View {
     @AppStorage("fpsSiniri") private var fpsLimit = 0
     @AppStorage("buyutme") private var upscaling = 0
     @AppStorage("kareUretme") private var generatesFrames = false
+    @State private var screens = Screen.connected
     @AppStorage("kayitlarAcik") private var showsLog = false
     @State private var shown: Run.ID?
     @State private var stopping = false
@@ -201,6 +202,7 @@ private struct BottleView: View {
         .onChange(of: fpsLimit, initial: true) { store.fpsLimit = fpsLimit }
         .onChange(of: overlay, initial: true) { store.overlay = Overlay(rawValue: overlay) ?? .off }
         .onChange(of: generatesFrames, initial: true) { store.generatesFrames = generatesFrames }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in screens = Screen.connected }
         .onChange(of: upscaling, initial: true) { store.upscaling = Upscaling(rawValue: upscaling) ?? .off }
     }
 
@@ -261,7 +263,7 @@ private struct BottleView: View {
                 Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            picker().labelsHidden().pickerStyle(.segmented).frame(width: 320)
+            picker().labelsHidden().pickerStyle(.segmented).frame(width: 360)
         }
         .padding(.vertical, 2)
     }
@@ -278,9 +280,10 @@ private struct BottleView: View {
     private var upscalingNote: String {
         guard bottle.graphics == .d3dMetal else { return say("Yalnızca D3DMetal ile çalışır.", "Works only with D3DMetal.") }
         let mode = switch Upscaling(rawValue: upscaling) ?? .off {
-        case .off: say("Oyun tam çözünürlükte çizer.", "The game renders at full resolution.")
+        case .off: say("Normal çizim. Mac ekranında biraz yumuşak görünür.", "Normal rendering. Looks a little soft on the Mac's own screen.")
         case .quality: say("Tam çözünürlüğe çok yakın, biraz daha hafif.", "Very close to full resolution, a bit lighter.")
         case .balanced: say("Biraz daha yumuşak görüntü, belirgin hız.", "Slightly softer image, clearly faster.")
+        case .full: say("Mac ekranında gerçek çözünürlük. En net, en ağır; hafif oyunlar için.", "True resolution on the Mac's own screen. Sharpest and heaviest; for light games.")
         case .performance: say("En hızlısı. İnce ayrıntılar yumuşar.", "Fastest. Fine details get softer.")
         }
         return busy ? mode + say(" Oyunu yeniden açınca değişir.", " Changes when you reopen the game.") : mode
@@ -289,9 +292,16 @@ private struct BottleView: View {
     private var framesNote: String {
         guard bottle.graphics == .d3dMetal else { return say("Yalnızca D3DMetal ile çalışır.", "Works only with D3DMetal.") }
         guard generatesFrames else { return say("Araya yapay kare koyup hareketi akıcılaştırır.", "Adds made-up frames in between for smoother motion.") }
-        return upscaling >= Upscaling.balanced.rawValue
-            ? say("Hareket daha akıcı, tepki biraz daha geç.", "Smoother motion, slightly later response.")
-            : say("Büyütme Dengeli veya Performans'tayken en iyisi.", "Works best with Balanced or Performance upscaling.")
+        let mode = Upscaling(rawValue: upscaling) ?? .off
+        let lines = screens.map { screen in
+            guard let frames = screen.generatedFrames(upscaling: mode, limit: fpsLimit) else {
+                return say("\(screen.name): bu ayarda görüntü fazla büyük, kare üretilmez.", "\(screen.name): the image is too large with this setting, no frames are added.")
+            }
+            return say("\(screen.name) (\(screen.hz) Hz): oyun en çok \(frames.game) çizer, ekranda \(frames.shown) görünür.",
+                       "\(screen.name) (\(screen.hz) Hz): the game draws at most \(frames.game), you see \(frames.shown).")
+        }
+        let hint = mode.isSmaller ? say("Tepki biraz daha geç olur.", "Response is slightly later.") : say("Büyütme açıkken daha iyi çalışır.", "Works better with upscaling on.")
+        return (lines + [hint]).joined(separator: "\n")
     }
 
     private var overlayNote: String {
@@ -411,6 +421,19 @@ private struct StatusLine: View {
         case .restarted: ("arrow.clockwise.circle.fill", .green)
         case .stopped: ("stop.circle.fill", .secondary)
         case .exited, .crashed, .failed: ("xmark.octagon.fill", .red)
+        }
+    }
+}
+
+private extension Screen {
+    /// Şu an bağlı ekranlar.
+    @MainActor static var connected: [Screen] {
+        NSScreen.screens.map { screen in
+            let id = screen.deviceDescription[.init("NSScreenNumber")] as? CGDirectDisplayID ?? 0
+            let rate = CGDisplayCopyDisplayMode(id)?.refreshRate ?? 0
+            return Screen(name: CGDisplayIsBuiltin(id) != 0 ? say("Mac ekranı", "Mac screen") : screen.localizedName,
+                          hz: rate > 20 ? Int(rate.rounded()) : max(screen.maximumFramesPerSecond, 60),
+                          width: Int(screen.frame.width), height: Int(screen.frame.height), scale: Int(screen.backingScaleFactor))
         }
     }
 }
