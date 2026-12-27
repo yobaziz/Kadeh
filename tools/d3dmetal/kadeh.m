@@ -1,5 +1,9 @@
 // kadeh.so: kadeh.dll'in Mac yarısı. Her programa yüklendiği için küçük; pencere köprüsünü yalnızca gerekince açar.
+#include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -31,4 +35,42 @@ static int screen_percent(void *args) {
     return 0;
 }
 
-__attribute__((visibility("default"))) int (*__wine_unix_call_funcs[])(void *) = {add_region, load_bridge, screen_percent};
+// Ekran takılıp çıkarken haber verir (yalnızca masaüstü süreci sorar). macOS değişiklikten hemen önce ve sonra çağırır.
+// CoreGraphics her programa yüklenmesin diye burada açılır.
+static int changes[2] = {-1, -1};
+static void screens_change(CGDirectDisplayID screen, CGDisplayChangeSummaryFlags flags, void *context) {
+    char before = flags & kCGDisplayBeginConfigurationFlag ? 1 : 0;
+    write(changes[1], &before, 1);
+}
+
+// args: girişte beklenecek süre (ms, -1 sonsuz). Çıkışta 1 değişmek üzere, 0 değişti, -1 süre doldu, -2 izlenemiyor.
+static int wait_screens(void *args) {
+    int *result = args, wait = *result;
+    if (changes[0] < 0) {
+        CGError (*watch)(CGDisplayReconfigurationCallBack, void *) = NULL;
+        void *graphics = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+        if (graphics) watch = dlsym(graphics, "CGDisplayRegisterReconfigurationCallback");
+        *result = -2;
+        if (!watch || pipe(changes)) return 0;
+        fcntl(changes[1], F_SETFL, O_NONBLOCK);
+        if (watch(screens_change, NULL)) return 0;
+    }
+    struct pollfd ready = {.fd = changes[0], .events = POLLIN};
+    char before = 0;
+    int count;
+    while ((count = poll(&ready, 1, wait)) < 0 && errno == EINTR) {}
+    if (count > 0 && read(changes[0], &before, 1) != 1) count = -1;
+    *result = count > 0 ? before : count ? -2 : -1;
+    return 0;
+}
+
+// Şu an kaç ekran açık?
+static int screen_count(void *args) {
+    CGError (*list)(uint32_t, CGDirectDisplayID *, uint32_t *) = dlsym(RTLD_DEFAULT, "CGGetActiveDisplayList");
+    uint32_t count = 0;
+    if (!list || list(0, NULL, &count)) count = 0;
+    *(int *)args = count;
+    return 0;
+}
+
+__attribute__((visibility("default"))) int (*__wine_unix_call_funcs[])(void *) = {add_region, load_bridge, screen_percent, wait_screens, screen_count};

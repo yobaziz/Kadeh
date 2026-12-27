@@ -5,6 +5,7 @@
 //    Mac'in değerinde kalır; oyunun kodu Rosetta'ya tanıtılınca onun gs erişimlerini Rosetta Windows'a göre çevirir.
 // 2. D3DMetal'in Windows dosyaları Wine 7'nin __wine_unix_call fonksiyonunu ister; Wine 11'de yerine bir işaretçi var.
 // 3. Kadeh'te "Büyütme" açıksa oyun başlamadan hemen önce ekranı ona küçük gösterir (tools/kopru küçük kareyi büyütür).
+// 4. Bir monitör takılıp çıkınca Wine'ın eskimiş ekran kaydını yeniletir (yalnızca masaüstü süreci explorer.exe'de).
 #include <windows.h>
 #include <winternl.h>
 
@@ -13,6 +14,10 @@ NTSYSAPI LONG NTAPI LdrLoadDll(const WCHAR *, ULONG, const UNICODE_STRING *, HMO
 NTSYSAPI LONG NTAPI RtlOpenCurrentUser(ULONG, HANDLE *);
 NTSYSAPI LONG NTAPI NtCreateKey(HANDLE *, ACCESS_MASK, const OBJECT_ATTRIBUTES *, ULONG, const UNICODE_STRING *, ULONG, ULONG *);
 NTSYSAPI LONG NTAPI NtSetValueKey(HANDLE, const UNICODE_STRING *, ULONG, ULONG, const void *, ULONG);
+NTSYSAPI LONG NTAPI NtOpenKeyEx(HANDLE *, ACCESS_MASK, const OBJECT_ATTRIBUTES *, ULONG);
+NTSYSAPI LONG NTAPI NtEnumerateKey(HANDLE, ULONG, int, void *, DWORD, DWORD *);
+NTSYSAPI LONG NTAPI NtDeleteKey(HANDLE);
+NTSYSAPI LONG NTAPI RtlCreateUserThread(HANDLE, void *, BOOLEAN, ULONG, SIZE_T, SIZE_T, void *, void *, HANDLE *, CLIENT_ID *);
 NTSYSAPI LONG NTAPI NtFlushInstructionCache(HANDLE, const void *, SIZE_T);
 NTSYSAPI LONG NTAPI LdrGetProcedureAddress(HMODULE, const ANSI_STRING *, ULONG, void **);
 NTSYSAPI LONG NTAPI LdrRegisterDllNotification(ULONG, void *, void *, void **);
@@ -20,7 +25,7 @@ NTSYSAPI LONG NTAPI NtProtectVirtualMemory(HANDLE, void **, SIZE_T *, ULONG, ULO
 NTSYSAPI LONG NTAPI NtQueryVirtualMemory(HANDLE, const void *, int, void *, SIZE_T, SIZE_T *);
 
 enum { kWineUnixFuncs = 1000 };                 // Wine: MemoryWineLoadUnixLib
-enum { kAddRegion, kLoadBridge, kScreenPercent };               // kadeh.m içindeki sıra
+enum { kAddRegion, kLoadBridge, kScreenPercent, kWaitScreens, kScreenCount };               // kadeh.m içindeki sıra
 
 static unix_call_t *dispatcher;
 static ULONG64 self;
@@ -221,9 +226,84 @@ static DWORD WINAPI first_step(void *peb) {
     return result;
 }
 
+// --- Monitör takılıp çıkınca ---
+// Wine 11.16 çıkan monitörün kaydını silmez, yeni takılanla da karıştırır: oyunlar olmayan ya da yanlış ekranın kiplerini
+// görür, büyütme de yanlış boy seçer veya hiç çalışmaz; açık oyun "WinDisc" adlı, kipi olmayan bir ekran görüp çöker.
+// Masaüstü süreci macOS'u dinler ve değişiklikten hemen önce kaydı siler: Wine tertemiz bir kayıt yazar.
+
+static HANDLE open_key(HANDLE parent, const WCHAR *path, ULONG options) {
+    OBJECT_ATTRIBUTES at;
+    UNICODE_STRING name;
+    HANDLE key;
+    RtlInitUnicodeString(&name, path);
+    InitializeObjectAttributes(&at, &name, options & REG_OPTION_OPEN_LINK ? OBJ_OPENLINK : 0, parent, NULL);
+    return NtOpenKeyEx(&key, KEY_ALL_ACCESS, &at, options) ? NULL : key;
+}
+
+// key altındaki her şeyi siler. Kısayolların (0000, 0001) hedefini değil kendisini siler.
+static void delete_below(HANDLE key) {
+    struct { LARGE_INTEGER time; ULONG index, length; WCHAR name[128]; } info;  // KEY_BASIC_INFORMATION
+    DWORD size;
+    for (ULONG skip = 0; !NtEnumerateKey(key, skip, 0, &info, sizeof(info) - sizeof(WCHAR), &size);) {
+        info.name[info.length / 2] = 0;
+        HANDLE child = open_key(key, info.name, REG_OPTION_OPEN_LINK);
+        if (child) delete_below(child);
+        if (!child || NtDeleteKey(child)) skip++;
+        if (child) NtClose(child);
+    }
+}
+
+static void forget_screens(void) {
+    HANDLE video = open_key(NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Hardware Profiles\\Current\\"
+                                  L"System\\CurrentControlSet\\Control\\Video", 0);
+    if (!video) return;
+    delete_below(video);
+    NtClose(video);
+}
+
+static DWORD WINAPI watch_screens(void *context) {
+    static const WCHAR dll[] = L"user32.dll", dll2[] = L"win32u.dll";
+    enum { kDisplayModeChanged = 6 };  // Wine 11.16, ntuser.h: NtUserCallNoParam_DisplayModeChanged
+    UNICODE_STRING name;
+    HMODULE user32, win32u;
+    list_screens_t screens;
+    ULONG_PTR (WINAPI *call)(ULONG);
+    ANSI_STRING a = {19, 20, "EnumDisplayDevicesW"}, b = {17, 18, "NtUserCallNoParam"};
+    RtlInitUnicodeString(&name, dll);
+    if (LdrLoadDll(NULL, 0, &name, &user32) || LdrGetProcedureAddress(user32, &a, 0, (void **)&screens)) return 0;
+    RtlInitUnicodeString(&name, dll2);
+    if (LdrLoadDll(NULL, 0, &name, &win32u) || LdrGetProcedureAddress(win32u, &b, 0, (void **)&call)) return 0;
+
+    BOOL check = FALSE;
+    for (;;) {
+        int event = check ? 1000 : -1;  // olay yokken uyur; değişiklikten sonra bir saniye durulunca bir kez denetler
+        unix_call(self, kWaitScreens, &event);
+        if (event == -2) return 0;
+        if (event == 1) forget_screens();
+        if (event >= 0) { check = TRUE; continue; }
+        check = FALSE;
+        int real = 0, listed = 0;
+        DISPLAY_DEVICEW screen = {.cb = sizeof(screen)};
+        unix_call(self, kScreenCount, &real);
+        for (DWORD i = 0; i < 16 && screens(NULL, i, &screen, 0); i++) listed += screen.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
+        if (!real || real == listed) continue;
+        forget_screens();
+        call(kDisplayModeChanged);
+    }
+}
+
+static BOOL is_desktop(void) {
+    const UNICODE_STRING *path = &NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters->ImagePathName;
+    return contains(path, "\\windows\\explorer.exe") || contains(path, "\\system32\\explorer.exe");
+}
+
 static void prepare_small_screen(char *exe) {
-    if (contains(&NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters->ImagePathName, "\\windows\\explorer.exe") ||
-        contains(&NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters->ImagePathName, "\\system32\\explorer.exe")) keep_real_modes();
+    if (is_desktop()) {
+        HANDLE thread;
+        keep_real_modes();
+        if (contains(&NtCurrentTeb()->ProcessEnvironmentBlock->ProcessParameters->CommandLine, "/desktop") &&
+            !RtlCreateUserThread((HANDLE)-1, NULL, FALSE, 0, 0, 0, watch_screens, NULL, &thread, NULL)) NtClose(thread);
+    }
     if (!headers(exe)->OptionalHeader.AddressOfEntryPoint || !is_game(exe)) return;
     unix_call(self, kScreenPercent, &screen_percent);
     if (screen_percent <= 0 || !emulate_modes()) return;

@@ -37,6 +37,18 @@ private func testPaths(_ root: URL) -> Paths {
     static func give() { taken = false }
 }
 
+private extension NSScreen {
+    var id: CGDirectDisplayID { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
+}
+
+/// Bir ekranı ötekinin aynası yapar: Mac'e yalnızca biri takılıymış gibi olur. Deneme programı kapanınca macOS geri alır.
+private func mirror(_ screen: CGDirectDisplayID, of master: CGDirectDisplayID) {
+    var change: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&change)
+    CGConfigureDisplayMirrorOfDisplay(change, screen, master)
+    CGCompleteDisplayConfiguration(change, .forAppOnly)
+}
+
 private func triangle(_ bits: Int) -> URL {
     URL(filePath: #filePath).appending(path: "../../../tools/ucgen/ucgen\(bits).exe").standardized
 }
@@ -326,6 +338,27 @@ func d3dMetal() async throws {
         #expect(try await waitUntil { !run.isRunning })
         let drawn = try #require(run.text.matches(of: /cizim (\d+)x\d+/).last.flatMap { Int($0.1) }, "\(run.text)")
         #expect(screen.backingScaleFactor > 1 ? drawn > Int(screen.frame.width * 1.2) : drawn == Int(screen.frame.width), "\(drawn)")
+    }
+
+    // Bir program açıkken harici monitör takılsa da Tam çalışmalı (Wine eski ekranın kaydını bırakıyordu).
+    if let mac = screens.first(where: { CGDisplayIsBuiltin($0.id) != 0 }), let other = screens.first(where: { $0.id != mac.id }) {
+        await store.stop(bottle)
+        #expect(try await waitUntil(15) { store.busy.isEmpty })
+        mirror(other.id, of: mac.id)
+        defer { CGRestorePermanentDisplayConfiguration() }
+        try await Task.sleep(for: .seconds(2))
+        let open = try store.launch([mouse.path, "30"], title: "açık", in: bottle)
+        #expect(try await waitUntil { open.text.contains("ekran ") })
+        mirror(other.id, of: kCGNullDirectDisplay)
+        CGRestorePermanentDisplayConfiguration()
+        try await Task.sleep(for: .seconds(4))
+        for (index, screen) in screens.enumerated() {
+            let run = try store.launch([scene.path, "2", "\(index)"], title: "takildi\(index)", in: bottle)
+            #expect(try await waitUntil { !run.isRunning })
+            let drawn = try #require(run.text.matches(of: /cizim (\d+)x\d+/).last.flatMap { Int($0.1) }, "\(run.text)")
+            #expect(screen.backingScaleFactor > 1 ? drawn > Int(screen.frame.width * 1.2) : drawn == Int(screen.frame.width), "\(drawn)")
+        }
+        #expect(open.isRunning)
     }
     store.upscaling = .off
     store.overlay = .medium
