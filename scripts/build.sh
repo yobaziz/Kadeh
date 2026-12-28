@@ -11,6 +11,7 @@ strip -x "$APP/Contents/MacOS/Kadeh"
 cp scripts/Kadeh.icns "$APP/Contents/Resources/"
 cp scripts/Info.plist "$APP/Contents/Info.plist"
 cp -R scripts/tr.lproj "$APP/Contents/Resources/"  # izin açıklamalarının Türkçesi
+cp scripts/oyun-bilgisi.json "$APP/Contents/Resources/"
 # "Kurulumu Başlat" için: kurulum betikleri ve derlenmiş parçalarımız. Wine, DXMT ve D3DMetal burada yoktur.
 SETUP="$APP/Contents/Resources/kurulum"
 mkdir -p "$SETUP/scripts" "$SETUP/tools/d3dmetal"
