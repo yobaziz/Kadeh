@@ -8,6 +8,15 @@ Kadeh, Windows oyunlarını Apple Silicon Mac'lerde açan küçük bir uygulama.
 
 ![Kadeh ana penceresi](docs/app-tr.png)
 
+## 0.3.0'da yeni
+
+- **MacBook ekranında tam netlik.** Oyunlar ekranın yaklaşık üçte birini değil, bütün piksellerini kullanıyor.
+- **Büyütme her ekrana uyuyor.** Kalite, Dengeli ve Performans, oynadığın ekranın gerçek boyuna göre ayarlanıyor.
+- **Kare üretme her çözünürlükte çalışıyor,** 60 Hz MacBook ekranında da 45 → 60 fps yapıyor.
+- **Monitör takıp çıkarabilirsin.** Artık büyütmeyi bozmuyor, oyunu çökertmiyor.
+
+Değişen her şey [Releases](../../releases) sayfasında.
+
 ## Amacı
 
 - Wine öğrenmeden Steam'deki Windows oyunlarını Mac'te açmak.
@@ -18,15 +27,36 @@ Kadeh, Windows oyunlarını Apple Silicon Mac'lerde açan küçük bir uygulama.
 
 - **Bottle'lar:** birbirinden ayrı Windows ortamları, tek tıkla Steam kurulumu. Sağ tıklayıp Çöp Sepeti'ne taşıyabilirsin
 - **Çevirmen seçimi:** her bottle için D3DMetal veya DXMT
-- **MetalFX ile büyütme:** Kalite, Dengeli, Performans
-- **Kare üretme (2 kat):** 60 fps oyunu 120 fps gösterir
-- **FPS sınırı ve gösterge:** oyunun üstünde FPS, ısı, bellek ve yük
+- **MetalFX ile büyütme:** Kapalı, Kalite, Dengeli, Performans, her ekrana göre boylanır
+- **Kare üretme:** 120 Hz ekranda 60 → 120 fps, 60 Hz ekranda 45 → 60 fps
+- **FPS sınırı ve gösterge:** oyunun üstünde FPS, çözünürlük, ısı, bellek ve yük
 
 Uygulama Türkçe ve İngilizce, görünümü açık veya koyu olabilir. Büyütme ve kare üretme için D3DMetal ve 64 bit oyun gerekir.
 
 ## Performans
 
-M2 MacBook Air (8 çekirdekli GPU, 16 GB, fansız), 1920×1080 120 Hz, macOS 27, tek oyun: Aviassembly. Sende sonuç farklı olabilir.
+M2 MacBook Air (8 çekirdekli GPU, 16 GB, fansız), macOS 27. Sende sonuç farklı olabilir.
+
+### MacBook ekranında (60 Hz)
+
+Her kipin çizdiği boy:
+
+| Kip | MacBook Air ekranı | 1080p monitör |
+|---|---|---|
+| Kapalı | 2560 × 1664 | 1920 × 1080 |
+| Kalite | 2048 × 1332 | 1600 × 900 |
+| Dengeli | 1710 × 1112 | 1280 × 720 |
+| Performans | 1280 × 832 | 1024 × 576 |
+
+![0.2.0 ve 0.3.0'da oyun menüsünün yazısı](docs/sharpness.jpg)
+
+How to Fish, kare üretme açıkken Kapalı, Kalite ve Dengeli'de 45 fps çizip 60 fps gösteriyor. Tam çözünürlük ağırdır, zorlayan oyunlarda Dengeli'yi kullan.
+
+![MacBook ekranında gösterge](docs/mac-screen.jpg)
+
+### 1080p monitörde (120 Hz)
+
+Aviassembly ile, 0.1 sürümünde ölçüldü.
 
 **Büyütme**, oyun içinde, uçak pistte dururken:
 
@@ -59,7 +89,7 @@ Fansız Mac ısınınca yavaşlar. Uzun oyunlarda 45 veya 30 fps sınırı işe 
 
 Apple Silicon bir Mac, macOS 15 veya üstü, Rosetta ve yaklaşık 3 GB boş yer gerekir. Rosetta yoksa Kadeh nasıl kurulacağını söyler. Kare üretme macOS 26 ister.
 
-1. [Releases](../../releases) sayfasından `Kadeh-0.2.0-beta.zip` dosyasını indirip aç.
+1. [Releases](../../releases) sayfasından `Kadeh-0.3.0-beta.zip` dosyasını indirip aç.
 2. Kadeh'i Uygulamalar'a taşıyıp aç. Uygulama Apple onayından geçmediği için macOS ilk seferde engeller.
 3. **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'a bas.
 4. Kadeh'te **Kurulumu Başlat**'a bas. Wine, DXMT ve D3DMetal iner, toplam yaklaşık 470 MB.
@@ -77,6 +107,8 @@ Kadeh ekran kaydı, erişilebilirlik ya da tam disk erişimi istemez. Oyunlar Be
 - Hile korumalı çevrimiçi oyunların çoğu açılmaz.
 - Bir oyunun ilk açılışı, Rosetta onu çevirirken yavaş olabilir.
 - Büyütmede ve üretilen karelerde yazılar yumuşar.
+- Bazı oyunlar çözünürlüğü kendileri kaydeder. Biri bulanıksa ayarlarından bir kez en yüksek çözünürlüğü seç.
+- Oyun sırasında monitör takarsan doğru boy için oyunu yeniden aç.
 
 ## Yapay zekâ ile yapıldı
 

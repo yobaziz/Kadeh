@@ -97,6 +97,9 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Ölçüm (26.12.2026, Aviassembly, pistte, D3DMetal, 1080p, sınırsız): Kapalı 76, Kalite 84, Dengeli 99, Performans ~115 fps.
 - Hız her oyunda artmaz: darboğaz işlemciyse (ya da ısı) fark küçük kalır.
 
+### Sürüm yazısı
+- Her sürümde: iki dilli ayrıntılı not (ana düzeltme, sorun/sebep/çözüm tablosu, eklenenler, ölçüm, nelerle uğraştık, sınırlar, güncelleme), test fotoğrafları ve iki README'nin yeni sürüme göre güncellenmesi. Önce taslak, kullanıcı onaylayınca yayın.
+
 ### İki ekran (27.12.2026: Mac 1470x956 2x 60 Hz, LG 1920x1080 1x 120 Hz)
 - Ekran bilgisi oyun penceresinin **bulunduğu** ekrandan okunur (`read_screen`), pencere taşınınca AppKit haber verir. Ana ekrana (`CGMainDisplayID`) bakma: Mac ekranında kare üretme 120 Hz sanılıp bozuluyordu.
 - `RetinaMode` kapalı kalır. Mac ekranında oyunun gördüğü boyu `kadeh.dll` ekran kipiyle verir; macOS'un 2940x1912'sine değil panelin asıl pikseline (2560x1664) çizilir/büyütülür.
@@ -112,7 +115,7 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 ### Kare üretme (Kapalı / 2 kat)
 - **60 Hz ekranda 45 -> 60** (`runResampled`), her çözünürlükte: her yenilenme için ara nokta (1/4, 2/4, 3/4) üretilir. 1/4 ve 3/4 noktaları 2/4'ün iki katı sürer.
 - **Kapalı 1470x956 kalıyordu (28 Aralık 2026, iki sebep):** (1) ekran değişince kaydı `EmulateModeset=Y` olan bir program yenilerse büyük kipler düşer; (2) Wine'ın kayıtlı boyu yanlışlıkla 2560x1664 kalırsa kod "değişiklik gerekmiyor" sanıyordu (Performans yine çalışıyordu, kullanıcının kaydında görülen buydu; Wine'ın bunu ne zaman yazdığı bulunamadı). `record_is_right` açılışta, her ekran değişiminde ve **her oyun açılırken** kaydı macOS ile karşılaştırıp yeniletir (oyun, adlı bir olayla `explorer.exe`ye sorar ve yanıtı bekler: `ask_desktop`), `choose_mode` şu anki boya da bakar.
-- **Büyük karede ara kare** (`keskin.h`): Apple'ın parçası en çok 1920x1080 alır ve büyüdükçe yetişmez. Hareket en çok 1280x832 kadar bir karede hesaplatılır (`motion_size`), ince ayrıntı oyunun iki büyük karesinden harekete göre kaydırılıp geri konur. Netlik %45 -> %85-100, ekran kartı ~2,3 ms. Ölçüm: Aviassembly Mac 2560x1664 45 -> 60 (199/199 zamanında, 49 ms); harici 1080p 40 -> 80 yerine 59 -> 118.
+- **Büyük karede ara kare** (`keskin.h`): Apple'ın parçası en çok 1920x1080 alır ve büyüdükçe yetişmez. Hareket en çok 1280x832 kadar bir karede hesaplatılır (`motion_size`), ince ayrıntı oyunun iki büyük karesinden harekete göre kaydırılıp geri konur. Netlik %45 -> %85-100, ekran kartı ~2,3 ms. Ölçüm: How to Fish (Steam) Mac 2560x1664 45 -> 60, harici 1080p 59 -> 117. **Dikkat:** Aviassembly çözünürlüğü kendi `gameSettings.json` dosyasında saklar; ekran 2560x1664 olsa da içeride 1470x956 çizip büyütebilir, gösterge yine 2560x1664 yazar. O yüzden eski Aviassembly ölçümleri (45 -> 60, 59 -> 118) küçük iç çözünürlükle alınmıştı; gerçek 2560x1664'te ekran kartı %100, soğukken 37 -> 57. Ölçmeden önce o dosyayı ayarla, ölçerken fotoğraf çekme, Mac'i soğut.
 - Üretmek ve göstermek ayrı sıralarda (`painter`): boş ekran karesi beklemek 25 ms'yi bulup oyunu 45 yerine 36'da tutuyordu.
 - Hesap `tools/kopru/ekran-hesap.h` içinde (`ScreenTests.swift` derleyip dener).
 - Yalnızca D3DMetal + 64 bit, 8 ya da 10 bit renk (Deep Rock Galactic 10 bit kullanır); başka renk biçiminde kayda "kare uretme yok" yazar. Oyun açıkken de değişir. Hazırlanamazsa (macOS 26 öncesi, yardımcı açılmadı) oyun normal sürer.

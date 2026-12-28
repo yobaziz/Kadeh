@@ -8,6 +8,15 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 
 ![Kadeh main window](docs/app.png)
 
+## New in 0.3.0
+
+- **Full sharpness on the MacBook screen.** Games use every pixel of the panel instead of about a third of them.
+- **Upscaling adapts to each screen.** Quality, Balanced and Performance follow the real size of the display you play on.
+- **Frame generation at every resolution,** and 45 → 60 fps on a 60 Hz MacBook screen.
+- **Monitors can come and go.** Plugging one in no longer breaks upscaling or crashes the game.
+
+Everything that changed is on the [Releases](../../releases) page.
+
 ## Why
 
 - Run Windows Steam games on a Mac without learning Wine.
@@ -18,15 +27,36 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 
 - **Bottles:** separate Windows environments, with one-click Steam setup. Right-click one to move it to the Trash
 - **Translator choice:** D3DMetal or DXMT, per bottle
-- **MetalFX upscaling:** Quality, Balanced and Performance
-- **Frame generation (2×):** shows a 60 fps game at 120 fps
-- **FPS limit and overlay:** FPS, temperature, memory and load on top of the game
+- **MetalFX upscaling:** Off, Quality, Balanced and Performance, sized for each screen
+- **Frame generation:** 60 → 120 fps on a 120 Hz screen, 45 → 60 fps on a 60 Hz one
+- **FPS limit and overlay:** FPS, resolution, temperature, memory and load on top of the game
 
 The app is in English and Turkish, with light and dark appearance. Upscaling and frame generation need D3DMetal and a 64-bit game.
 
 ## Performance
 
-M2 MacBook Air (8-core GPU, 16 GB, no fan), 1920×1080 at 120 Hz, macOS 27, one game: Aviassembly. Your results will differ.
+M2 MacBook Air (8-core GPU, 16 GB, no fan), macOS 27. Your results will differ.
+
+### On the MacBook screen (60 Hz)
+
+What each mode draws:
+
+| Mode | MacBook Air screen | 1080p monitor |
+|---|---|---|
+| Off | 2560 × 1664 | 1920 × 1080 |
+| Quality | 2048 × 1332 | 1600 × 900 |
+| Balanced | 1710 × 1112 | 1280 × 720 |
+| Performance | 1280 × 832 | 1024 × 576 |
+
+![Game menu text in 0.2.0 and 0.3.0](docs/sharpness.jpg)
+
+How to Fish with frame generation draws 45 fps and shows 60 fps in Off, Quality and Balanced. Full resolution is heavy, so use Balanced in demanding games.
+
+![Overlay on the MacBook screen](docs/mac-screen.jpg)
+
+### On a 1080p monitor (120 Hz)
+
+Measured in Aviassembly with version 0.1.
 
 **Upscaling**, in game, plane parked on the runway:
 
@@ -59,7 +89,7 @@ A fanless Mac slows down when it gets hot. A 45 or 30 fps limit helps in long se
 
 You need an Apple Silicon Mac with macOS 15 or later, Rosetta and about 3 GB of free space. If Rosetta is missing, Kadeh tells you how to install it. Frame generation needs macOS 26.
 
-1. Download `Kadeh-0.2.0-beta.zip` from [Releases](../../releases) and unzip it.
+1. Download `Kadeh-0.3.0-beta.zip` from [Releases](../../releases) and unzip it.
 2. Move Kadeh to Applications and open it. macOS will block it, because the app is not notarized by Apple.
 3. Open **System Settings → Privacy & Security** and click **Open Anyway**.
 4. In Kadeh, press **Start Setup**. It downloads Wine, DXMT and D3DMetal, about 470 MB in total.
@@ -77,6 +107,8 @@ Kadeh never asks for Screen Recording, Accessibility or Full Disk Access, and ga
 - Most online games with anti-cheat will not run.
 - The first launch of a game can be slow while Rosetta translates it.
 - On-screen text gets softer with upscaling and in generated frames.
+- Some games save their own resolution. If one looks soft, choose the highest resolution in its settings once.
+- If you plug in a monitor during a game, restart the game to get the right size.
 
 ## Made with AI
 
