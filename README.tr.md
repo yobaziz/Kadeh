@@ -8,12 +8,12 @@ Kadeh, Windows oyunlarını Apple Silicon Mac'lerde açan küçük bir uygulama.
 
 ![Kadeh ana penceresi](docs/app-tr.png)
 
-## 0.3.0'da yeni
+## 0.4.0'da yeni
 
-- **MacBook ekranında tam netlik.** Oyunlar ekranın yaklaşık üçte birini değil, bütün piksellerini kullanıyor.
-- **Büyütme her ekrana uyuyor.** Kalite, Dengeli ve Performans, oynadığın ekranın gerçek boyuna göre ayarlanıyor.
-- **Kare üretme her çözünürlükte çalışıyor,** 60 Hz MacBook ekranında da 45 → 60 fps yapıyor.
-- **Monitör takıp çıkarabilirsin.** Artık büyütmeyi bozmuyor, oyunu çökertmiyor.
+- **Oyunların tek listede.** Kurulu Steam oyunların kapakları ve Oyna düğmesiyle görünüyor.
+- **Oyuna özel ayar.** Ağır oyuna Dengeli, hafif oyuna tam çözünürlük, her seferinde değiştirmeden.
+- **Daha sakin bir pencere.** Daha az kutu, daha az yazı ve oyunun çizileceği boy.
+- **Buckshot Roulette MacBook ekranında yeniden açılıyor.**
 
 Değişen her şey [Releases](../../releases) sayfasında.
 
@@ -25,7 +25,9 @@ Değişen her şey [Releases](../../releases) sayfasında.
 
 ## Özellikler
 
-- **Bottle'lar:** birbirinden ayrı Windows ortamları, tek tıkla Steam kurulumu. Sağ tıklayıp Çöp Sepeti'ne taşıyabilirsin
+- **Oyun listesi:** kurulu Steam oyunların, Oyna düğmesiyle
+- **Oyuna özel ayar:** büyütme, kare üretme, FPS sınırı ve gösterge, istersen genel ayar
+- **Bottle'lar:** birbirinden ayrı Windows ortamları, tek tıkla Steam kurulumu
 - **Çevirmen seçimi:** her bottle için D3DMetal veya DXMT
 - **MetalFX ile büyütme:** Kapalı, Kalite, Dengeli, Performans, her ekrana göre boylanır
 - **Kare üretme:** 120 Hz ekranda 60 → 120 fps, 60 Hz ekranda 45 → 60 fps
@@ -89,7 +91,7 @@ Fansız Mac ısınınca yavaşlar. Uzun oyunlarda 45 veya 30 fps sınırı işe 
 
 Apple Silicon bir Mac, macOS 15 veya üstü, Rosetta ve yaklaşık 3 GB boş yer gerekir. Rosetta yoksa Kadeh nasıl kurulacağını söyler. Kare üretme macOS 26 ister.
 
-1. [Releases](../../releases) sayfasından `Kadeh-0.3.0-beta.zip` dosyasını indirip aç.
+1. [Releases](../../releases) sayfasından `Kadeh-0.4.0-beta.zip` dosyasını indirip aç.
 2. Kadeh'i Uygulamalar'a taşıyıp aç. Uygulama Apple onayından geçmediği için macOS ilk seferde engeller.
 3. **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'a bas.
 4. Kadeh'te **Kurulumu Başlat**'a bas. Wine, DXMT ve D3DMetal iner, toplam yaklaşık 470 MB.
@@ -108,6 +110,7 @@ Kadeh ekran kaydı, erişilebilirlik ya da tam disk erişimi istemez. Oyunlar Be
 - Bir oyunun ilk açılışı, Rosetta onu çevirirken yavaş olabilir.
 - Büyütmede ve üretilen karelerde yazılar yumuşar.
 - Bazı oyunlar çözünürlüğü kendileri kaydeder. Biri bulanıksa ayarlarından bir kez en yüksek çözünürlüğü seç.
+- MacBook ekranında oyun tam çözünürlükte çalışırken Steam penceresi küçük görünür. Sonra eski boyuna döner.
 - Oyun sırasında monitör takarsan doğru boy için oyunu yeniden aç.
 
 ## Yapay zekâ ile yapıldı

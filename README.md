@@ -8,12 +8,12 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 
 ![Kadeh main window](docs/app.png)
 
-## New in 0.3.0
+## New in 0.4.0
 
-- **Full sharpness on the MacBook screen.** Games use every pixel of the panel instead of about a third of them.
-- **Upscaling adapts to each screen.** Quality, Balanced and Performance follow the real size of the display you play on.
-- **Frame generation at every resolution,** and 45 → 60 fps on a 60 Hz MacBook screen.
-- **Monitors can come and go.** Plugging one in no longer breaks upscaling or crashes the game.
+- **Your games, in one list.** Installed Steam games show up with their covers and a Play button.
+- **Settings per game.** Balanced for a heavy game, full resolution for a light one, without switching back and forth.
+- **A calmer window.** Fewer boxes, less text, and the size your game will be drawn at.
+- **Buckshot Roulette opens on the MacBook screen again.**
 
 Everything that changed is on the [Releases](../../releases) page.
 
@@ -25,7 +25,9 @@ Everything that changed is on the [Releases](../../releases) page.
 
 ## Features
 
-- **Bottles:** separate Windows environments, with one-click Steam setup. Right-click one to move it to the Trash
+- **Game list:** your installed Steam games with a Play button
+- **Settings per game:** upscaling, frame generation, FPS limit and overlay, or the general settings
+- **Bottles:** separate Windows environments, with one-click Steam setup
 - **Translator choice:** D3DMetal or DXMT, per bottle
 - **MetalFX upscaling:** Off, Quality, Balanced and Performance, sized for each screen
 - **Frame generation:** 60 → 120 fps on a 120 Hz screen, 45 → 60 fps on a 60 Hz one
@@ -89,7 +91,7 @@ A fanless Mac slows down when it gets hot. A 45 or 30 fps limit helps in long se
 
 You need an Apple Silicon Mac with macOS 15 or later, Rosetta and about 3 GB of free space. If Rosetta is missing, Kadeh tells you how to install it. Frame generation needs macOS 26.
 
-1. Download `Kadeh-0.3.0-beta.zip` from [Releases](../../releases) and unzip it.
+1. Download `Kadeh-0.4.0-beta.zip` from [Releases](../../releases) and unzip it.
 2. Move Kadeh to Applications and open it. macOS will block it, because the app is not notarized by Apple.
 3. Open **System Settings → Privacy & Security** and click **Open Anyway**.
 4. In Kadeh, press **Start Setup**. It downloads Wine, DXMT and D3DMetal, about 470 MB in total.
@@ -108,6 +110,7 @@ Kadeh never asks for Screen Recording, Accessibility or Full Disk Access, and ga
 - The first launch of a game can be slow while Rosetta translates it.
 - On-screen text gets softer with upscaling and in generated frames.
 - Some games save their own resolution. If one looks soft, choose the highest resolution in its settings once.
+- While a game runs at full resolution on the MacBook screen, the Steam window looks smaller. It returns to its size afterwards.
 - If you plug in a monitor during a game, restart the game to get the right size.
 
 ## Made with AI
