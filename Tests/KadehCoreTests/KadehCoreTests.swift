@@ -531,7 +531,8 @@ func gameProfilesReachGames() async throws {
         for bits in [64, 32] {
             #expect((3_700...5_500).contains(try await milliseconds(folder.appending(path: "ucgen\(bits).exe"))), "\(graphics) \(bits)")
         }
-        #expect(try await milliseconds(triangle(64)) < 3_500)
+        let free = try await milliseconds(triangle(64))
+        #expect(free < 3_500, "\(graphics) \(free) ms")
         await store.stop(bottle)
         #expect(try await waitUntil(15) { store.busy.isEmpty })
     }

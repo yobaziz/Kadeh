@@ -60,6 +60,20 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Kenar çubuğu `List` olmalı: `ScrollView` ile satırlar 32 nokta aşağıda çiziliyor, tıklama bir alttaki oyunu seçiyordu (macOS 27).
 - Boş ev (`CFFIXED_USER_HOME`) klasörleri ayırır ama **tercihleri ayırmaz**: `defaults` gerçek Kadeh ile ortaktır.
 
+### Oyun bilgisi ve "neden kapandı" (29 Aralık 2026)
+- Üçü de yalnızca okuyup gösterir: oyun açma yolu, ayarlar ve çevirmen değişmez. Veri bozuksa ya da okunamazsa hiçbir şey görünmez.
+- **Veri:** `scripts/oyun-bilgisi.json` (682 oyun), `scripts/oyun-bilgisi.py <highball-db klasörü>` üretir, `build.sh` uygulamaya koyar; açılışta indirilmez. Yalnız `db/games` (CC0) kullanılır; `db/anticheat.json` MIT, `db/derived` ODbL olduğu için **okunmaz**. Eşleşme Steam numarasıyla.
+- `GameInfo.swift`: `tested` bizim oynadığımız oyunlar (bildirimle çelişirse bizimki geçer), `solved` Kadeh'te çözülen ya da görülmeyen sorunlar (söz eşleşmesi; veri yenilenince testi uyarır). Yeni oyun denenince `tested`e ekle.
+- Verideki çözüm önerileri (`fix`) gösterilmez: çoğu "bilinmiyor" ya da Highball'un kendi ayarı. Kadeh'te olmayan çevirmenleri ilgilendiren sorunlar da elenir.
+- **Neden kapandı** (`GameFailure.swift`): kararı Steam'in `gameprocess_log.txt` içindeki Windows çıkış kodu verir, Wine logu yalnızca ad ekler ve satırda o oyunun klasörü geçmelidir. Gerçek Wine'da ölçülen kodlar: çökme `C0000005`, eksik dosya `C0000135`, Wine'da olmayan işlev `80000100`. Zorla kapatma 1 verir.
+- Kod 1 normal kapanışta da görülüyor (How to Fish, Deep Rock): tek başına hata sayma. "Durdur"da Steam kapanış satırı yazmaz. Logdaki "SDL2.dll not found" Steam'in kendi satırı, zararsız.
+- Denenmedi: gerçek Steam'in çökmede kodu eksi mi artı mı yazdığı (ikisi de okunur). Oyun hiç başlamazsa kod da yoktur, mesaj çıkmaz.
+- Yeni sebep eklemeden önce gerçek log örneği bul; `TinyExe` eksik dosya ve eksik işlev örneği üretebilir.
+
+### Bilinen Wine hatası: Steam açılırken donma (29 Aralık 2026, bir kez)
+- İşareti: logun son satırı `Assertion failed: (info->count), function enum_tcp_connections, file sock.c`. `wineserver` kendini kapatır, Steam donuk kalır; Durdur ve yeniden açmak yeter.
+- Sebep (11.16 kaynağı, `server/sock.c`): bağlantılar iki kez sayılır, durumları her seferinde yeniden sorulur; arada bir bağlantı kurulursa ikinci sayım fazla çıkar. Kadeh'le ilgisi yok. Düzeltmesi `wineserver`i değiştirmeyi gerektirir; sıklaşırsa kullanıcıya sor.
+
 ### Disk
 - `du` yanıltır: APFS kopyalarını her seferinde yeniden sayar. Gerçek boy: `ATTR_CMNEXT_PRIVATESIZE` ya da silmeden önce/sonra `df`.
 - Üç Wine klasörü birlikte gerçekte ~870 MB (görünen ~2,4 GB). İndirilen arşivler kurulum bitince silinir.

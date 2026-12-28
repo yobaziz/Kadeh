@@ -8,12 +8,11 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 
 ![Kadeh main window](docs/app.png)
 
-## New in 0.4.0
+## New in 0.5.0
 
-- **Your games, in one list.** Installed Steam games show up with their covers and a Play button.
-- **Settings per game.** Balanced for a heavy game, full resolution for a light one, without switching back and forth.
-- **A calmer window.** Fewer boxes, less text, and the size your game will be drawn at.
-- **Buckshot Roulette opens on the MacBook screen again.**
+- **Know before you play.** Games that cannot open because of their anti-cheat are marked, with the name of the protection.
+- **Suggestions from other players.** The translator a game was reported to work with, and its known issues.
+- **Why did it close?** When a game crashes, its page says why in one sentence, with one thing to try.
 
 Everything that changed is on the [Releases](../../releases) page.
 
@@ -27,6 +26,8 @@ Everything that changed is on the [Releases](../../releases) page.
 
 - **Game list:** your installed Steam games with a Play button
 - **Settings per game:** upscaling, frame generation, FPS limit and overlay, or the general settings
+- **Game notes:** anti-cheat warnings, suggested translator and known issues for about 680 games, stored in the app
+- **Crash reasons:** why a Steam game closed, with a button that opens its log
 - **Bottles:** separate Windows environments, with one-click Steam setup
 - **Translator choice:** D3DMetal or DXMT, per bottle
 - **MetalFX upscaling:** Off, Quality, Balanced and Performance, sized for each screen
@@ -91,7 +92,7 @@ A fanless Mac slows down when it gets hot. A 45 or 30 fps limit helps in long se
 
 You need an Apple Silicon Mac with macOS 15 or later, Rosetta and about 3 GB of free space. If Rosetta is missing, Kadeh tells you how to install it. Frame generation needs macOS 26.
 
-1. Download `Kadeh-0.4.0-beta.zip` from [Releases](../../releases) and unzip it.
+1. Download `Kadeh-0.5.0-beta.zip` from [Releases](../../releases) and unzip it.
 2. Move Kadeh to Applications and open it. macOS will block it, because the app is not notarized by Apple.
 3. Open **System Settings → Privacy & Security** and click **Open Anyway**.
 4. In Kadeh, press **Start Setup**. It downloads Wine, DXMT and D3DMetal, about 470 MB in total.
@@ -106,7 +107,9 @@ Kadeh never asks for Screen Recording, Accessibility or Full Disk Access, and ga
 
 ## Known limits
 
-- Most online games with anti-cheat will not run.
+- Most online games with anti-cheat will not run. Kadeh marks the ones it knows about, but its list is not complete.
+- Suggestions and known issues come from other players and other setups. They are hints, not promises.
+- Steam can rarely freeze while it starts, because of a bug in Wine. Press **Stop** and open it again.
 - The first launch of a game can be slow while Rosetta translates it.
 - On-screen text gets softer with upscaling and in generated frames.
 - Some games save their own resolution. If one looks soft, choose the highest resolution in its settings once.
@@ -121,7 +124,7 @@ Technical decisions and measurements, in Turkish: [CLAUDE.md](CLAUDE.md)
 
 ## Credits
 
-[Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple's Game Porting Toolkit, the macOS builds by [Gcenx](https://github.com/Gcenx), and [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine) for the Steam window research.
+[Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple's Game Porting Toolkit, the macOS builds by [Gcenx](https://github.com/Gcenx), and [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine) for the Steam window research. Game notes come from [highball-db](https://github.com/gauthierpiarrette/highball-db) (CC0).
 
 ## License
 

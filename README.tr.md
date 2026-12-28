@@ -8,12 +8,11 @@ Kadeh, Windows oyunlarını Apple Silicon Mac'lerde açan küçük bir uygulama.
 
 ![Kadeh ana penceresi](docs/app-tr.png)
 
-## 0.4.0'da yeni
+## 0.5.0'da yeni
 
-- **Oyunların tek listede.** Kurulu Steam oyunların kapakları ve Oyna düğmesiyle görünüyor.
-- **Oyuna özel ayar.** Ağır oyuna Dengeli, hafif oyuna tam çözünürlük, her seferinde değiştirmeden.
-- **Daha sakin bir pencere.** Daha az kutu, daha az yazı ve oyunun çizileceği boy.
-- **Buckshot Roulette MacBook ekranında yeniden açılıyor.**
+- **Oynamadan önce bil.** Hile koruması yüzünden açılmayan oyunlar, korumanın adıyla birlikte işaretleniyor.
+- **Başka oyunculardan öneri.** Oyunun hangi çevirmenle çalıştığı bildirilmiş ve bilinen sorunları neler.
+- **Neden kapandı?** Oyun çökerse sayfasında tek cümleyle sebebi ve deneyebileceğin tek şey yazıyor.
 
 Değişen her şey [Releases](../../releases) sayfasında.
 
@@ -27,6 +26,8 @@ Değişen her şey [Releases](../../releases) sayfasında.
 
 - **Oyun listesi:** kurulu Steam oyunların, Oyna düğmesiyle
 - **Oyuna özel ayar:** büyütme, kare üretme, FPS sınırı ve gösterge, istersen genel ayar
+- **Oyun bilgisi:** yaklaşık 680 oyun için hile koruması uyarısı, çevirmen önerisi ve bilinen sorunlar, uygulamanın içinde
+- **Çökme sebebi:** Steam oyununun neden kapandığı ve kaydını açan düğme
 - **Bottle'lar:** birbirinden ayrı Windows ortamları, tek tıkla Steam kurulumu
 - **Çevirmen seçimi:** her bottle için D3DMetal veya DXMT
 - **MetalFX ile büyütme:** Kapalı, Kalite, Dengeli, Performans, her ekrana göre boylanır
@@ -91,7 +92,7 @@ Fansız Mac ısınınca yavaşlar. Uzun oyunlarda 45 veya 30 fps sınırı işe 
 
 Apple Silicon bir Mac, macOS 15 veya üstü, Rosetta ve yaklaşık 3 GB boş yer gerekir. Rosetta yoksa Kadeh nasıl kurulacağını söyler. Kare üretme macOS 26 ister.
 
-1. [Releases](../../releases) sayfasından `Kadeh-0.4.0-beta.zip` dosyasını indirip aç.
+1. [Releases](../../releases) sayfasından `Kadeh-0.5.0-beta.zip` dosyasını indirip aç.
 2. Kadeh'i Uygulamalar'a taşıyıp aç. Uygulama Apple onayından geçmediği için macOS ilk seferde engeller.
 3. **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde **Yine de Aç**'a bas.
 4. Kadeh'te **Kurulumu Başlat**'a bas. Wine, DXMT ve D3DMetal iner, toplam yaklaşık 470 MB.
@@ -106,7 +107,9 @@ Kadeh ekran kaydı, erişilebilirlik ya da tam disk erişimi istemez. Oyunlar Be
 
 ## Bilinen sınırlar
 
-- Hile korumalı çevrimiçi oyunların çoğu açılmaz.
+- Hile korumalı çevrimiçi oyunların çoğu açılmaz. Kadeh bildiklerini işaretler ama listesi tam değildir.
+- Öneriler ve bilinen sorunlar başka oyunculardan ve başka kurulumlardan geliyor. İpucudur, söz değildir.
+- Steam, Wine'daki bir hata yüzünden nadiren açılırken donabilir. **Durdur**'a basıp yeniden aç.
 - Bir oyunun ilk açılışı, Rosetta onu çevirirken yavaş olabilir.
 - Büyütmede ve üretilen karelerde yazılar yumuşar.
 - Bazı oyunlar çözünürlüğü kendileri kaydeder. Biri bulanıksa ayarlarından bir kez en yüksek çözünürlüğü seç.
@@ -121,7 +124,7 @@ Teknik kararlar ve ölçümler: [CLAUDE.md](CLAUDE.md)
 
 ## Teşekkürler
 
-[Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple Game Porting Toolkit, macOS derlemeleri için [Gcenx](https://github.com/Gcenx), Steam penceresi araştırması için [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine).
+[Wine](https://www.winehq.org), [DXMT](https://github.com/3Shain/dxmt), Apple Game Porting Toolkit, macOS derlemeleri için [Gcenx](https://github.com/Gcenx), Steam penceresi araştırması için [steam-on-m1-wine](https://github.com/notpop/steam-on-m1-wine). Oyun bilgileri [highball-db](https://github.com/gauthierpiarrette/highball-db) kaynağından (CC0).
 
 ## Lisans
 
