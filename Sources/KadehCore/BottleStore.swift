@@ -175,7 +175,11 @@ public final class BottleStore {
         wine = Wine(paths: paths)
         refresh()
         // Köprü, Wine'ın sürümüne göre derlenir: eski Wine'a yeni köprü konmaz, önce Wine güncellenir.
-        if let kit, !runtimeOutdated { wine.updateOwnParts(from: kit.appending(path: "hazir")) }
+        if let kit, !runtimeOutdated {
+            wine.updateOwnParts(from: kit.appending(path: "hazir"))
+            // `kit` testlerde de dolu gelir ama klasörü yoktur: testler kurulu Wine'ı değiştirmesin.
+            if FileManager.default.fileExists(atPath: kit.path) { Task.detached { [wine] in wine.fixServer() } }
+        }
         // Uygulama kapalıyken açık kalmış programları tekrar tanı.
         if wineInstalled { for bottle in bottles where bottle.isReady { watch(bottle) } }
     }
@@ -355,7 +359,9 @@ public final class BottleStore {
             setupProgress = max(setupProgress ?? 0, min(1, Double(size) / Self.setupBytes))
         }
         switch process.terminationStatus {
-        case 0: wine.updateOwnParts(from: kit.appending(path: "hazir"))
+        case 0:
+            wine.updateOwnParts(from: kit.appending(path: "hazir"))
+            await Task.detached { [wine] in wine.fixServer() }.value
         case 10: throw KadehError.rosettaMissing
         case 11: throw KadehError.setupDownload
         case 12: throw KadehError.diskFull

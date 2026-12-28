@@ -115,6 +115,35 @@ struct Wine: Sendable {
         }
     }
 
+    /// Wine 11.16 hatası: internet bağlantıları listelenirken yeni biri kurulursa `wineserver` kendini kapatır, Steam donar
+    /// (server/sock.c, `assert( info->count )`). Fazla çıkan bağlantı artık yalnızca atlanır. Baytlar uymazsa dosyaya dokunulmaz.
+    func fixServer() {
+        let check = Data([0xe8, 0x78, 0x3b, 0x03, 0x00]), stop = Data([0xe8, 0xa3, 0x3b, 0x03, 0x00]), skip = Data([0xeb, 0xe8, 0x90, 0x90, 0x90])
+        let place = 0x3f313
+        for tree in [paths.wine, paths.dxmtWine, paths.d3dMetalWine] {
+            let target = tree.appending(path: "bin/wineserver"), new = target.appendingPathExtension(UUID().uuidString)
+            guard var data = try? Data(contentsOf: target), data.count > place + 10, data[place..<place + 10] == check + stop else { continue }
+            data.replaceSubrange(place + 5..<place + 10, with: skip)
+            defer { try? FileManager.default.removeItem(at: new) }
+            // Yeni dosya çalıştığını göstermeden eskisinin yerine geçmez. Açık programlar eski dosyayla sürer.
+            guard (try? data.write(to: new)) != nil,
+                  (try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: new.path)) != nil,
+                  Self.succeeds("/usr/bin/codesign", ["--force", "--sign", "-", new.path]), Self.succeeds(new.path, ["-v"]) else { continue }
+            rename(new.path, target.path)
+        }
+    }
+
+    private static func succeeds(_ program: String, _ arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(filePath: program)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
     private var gameSettings: URL { paths.bottles.appending(path: ".oyun-ayari") }

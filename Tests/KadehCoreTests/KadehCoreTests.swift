@@ -608,3 +608,48 @@ func failedGamesAreExplained() async throws {
     #expect(try await waitUntil(15) { store.busy.isEmpty })
     #expect(store.failures["sebep"]?[1] == nil)
 }
+
+/// Steam'i açılırken donduran Wine hatası: bağlantı kurulurken liste sorulunca `wineserver` kapanıyordu.
+/// Kurulu Wine'a dokunmaz, kendi kopyasında çalışır. Düzeltme olmadan deneme programı 1-2 saniyede takılır.
+@MainActor @Test(.timeLimit(.minutes(3)))
+func serverSurvivesNewConnections() async throws {
+    let root = try temporaryFolder(), files = FileManager.default, tree = root.appending(path: "wine")
+    defer { try? files.removeItem(at: root) }
+    try files.copyItem(at: Paths.standard.wine, to: tree)
+    let server = tree.appending(path: "bin/wineserver"), place = 0x3f318
+    let faulty = Data([0xe8, 0xa3, 0x3b, 0x03, 0x00]), fixed = Data([0xeb, 0xe8, 0x90, 0x90, 0x90])
+    // Kurulu Wine çoktan düzeltilmiş olabilir: kopyada hatayı geri koy.
+    var data = try Data(contentsOf: server)
+    data.replaceSubrange(place..<place + 5, with: faulty)
+    try data.write(to: server)
+
+    let paths = Paths(wine: tree, dxmtWine: root.appending(path: "yok1"), d3dMetalWine: root.appending(path: "yok2"),
+                      bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs"))
+    let wine = Wine(paths: paths)
+    wine.fixServer()
+    data = try Data(contentsOf: server)
+    #expect(data[place..<place + 5] == fixed)
+    #expect(files.isExecutableFile(atPath: server.path))
+    wine.fixServer()  // ikinci kez: değişiklik yok
+    #expect(try Data(contentsOf: server) == data)
+    #expect(try files.contentsOfDirectory(atPath: server.deletingLastPathComponent().path).filter { $0.hasPrefix("wineserver") } == ["wineserver"])
+
+    // Başka bir Wine sürümünün dosyasına dokunulmaz.
+    let other = root.appending(path: "yok1/bin/wineserver"), foreign = Data(repeating: 1, count: 300_000)
+    try files.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try foreign.write(to: other)
+    wine.fixServer()
+    #expect(try Data(contentsOf: other) == foreign)
+    try files.removeItem(at: root.appending(path: "yok1"))
+
+    let store = BottleStore(paths: paths)
+    try await store.create("ag")
+    let bottle = try #require(store.bottles.first)
+    try store.setGraphics(.off, for: bottle)
+    let run = try store.launch(URL(filePath: #filePath).appending(path: "../../../tools/baglanti/baglanti.exe").standardized, in: bottle)
+    // Kopya yeni olduğu için Rosetta dosyaları baştan çevirir; başlaması uzun sürebilir. Asıl süre başladıktan sonra sayılır.
+    #expect(try await waitUntil(60) { run.text.contains("hazir") }, "başlamadı: \(run.text.suffix(1500))")
+    #expect(try await waitUntil(25) { !run.isRunning }, "başladı ama bitmedi: \(run.text.suffix(1500))")
+    #expect(run.text.contains("BITTI") && run.text.contains("hata 0") && !run.text.contains("Assertion"), "\(run.text.suffix(1500))")
+    await store.stop(bottle)
+}

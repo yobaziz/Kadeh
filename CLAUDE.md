@@ -16,7 +16,7 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - `~/MacWine` varsa eski denemedir: **sadece oku, değiştirme.**
 - `~/Library/Application Support/Kadeh/Runtime/wine`: Wine Staging 11.16 (Intel, Rosetta ile çalışır). Wine'ı baştan derleme.
 - `~/Library/Application Support/Kadeh/Runtime/wine-dxmt`: aynı Wine + DXMT + köprü (yaklaşık 40 MB ek yer)
-- `tools/kopru`: Wine köprüsü (DXMT ve D3DMetal). `tools/vulkan`: MoltenVK'nin önündeki parça. `tools/ucgen`: DX11 deneme programı (.exe'ler hazır; değişirse derle.sh ve llvm-mingw gerekir)
+- `tools/kopru`: Wine köprüsü (DXMT ve D3DMetal). `tools/vulkan`: MoltenVK'nin önündeki parça. `tools/baglanti`: Steam donması denemesi. `tools/ucgen`: DX11 deneme programı (.exe'ler hazır; değişirse derle.sh ve llvm-mingw gerekir)
 - `~/Library/Application Support/Kadeh/Bottles/<isim>`: bottle'lar
 - `~/Library/Logs/Kadeh`: loglar, en yeni 30 tanesi kalır
 
@@ -70,9 +70,11 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Denenmedi: gerçek Steam'in çökmede kodu eksi mi artı mı yazdığı (ikisi de okunur). Oyun hiç başlamazsa kod da yoktur, mesaj çıkmaz.
 - Yeni sebep eklemeden önce gerçek log örneği bul; `TinyExe` eksik dosya ve eksik işlev örneği üretebilir.
 
-### Bilinen Wine hatası: Steam açılırken donma (29 Aralık 2026, bir kez)
-- İşareti: logun son satırı `Assertion failed: (info->count), function enum_tcp_connections, file sock.c`. `wineserver` kendini kapatır, Steam donuk kalır; Durdur ve yeniden açmak yeter.
-- Sebep (11.16 kaynağı, `server/sock.c`): bağlantılar iki kez sayılır, durumları her seferinde yeniden sorulur; arada bir bağlantı kurulursa ikinci sayım fazla çıkar. Kadeh'le ilgisi yok. Düzeltmesi `wineserver`i değiştirmeyi gerektirir; sıklaşırsa kullanıcıya sor.
+### Steam açılırken donma (29 Aralık 2026, düzeldi)
+- İşareti: logun son satırı `Assertion failed: (info->count), function enum_tcp_connections, file sock.c`. `wineserver` kendini kapatır, Steam donuk kalır.
+- Sebep (11.16 kaynağı, `server/sock.c`; yeni Wine'da da var): bağlantılar iki kez sayılır, durumları her seferinde yeniden sorulur; arada bir bağlantı kurulursa ikinci sayım fazla çıkar.
+- Çözüm: `Wine.fixServer`, uygulama açılınca (arka planda) ve kurulum bitince üç kopyadaki `bin/wineserver`in tek kontrolünü değiştirir: fazla bağlantı atlanır (2 bayt, 0x3f318). Baytlar uymazsa dosyaya dokunmaz; yeni dosya imzalanıp `-v` ile çalıştığını göstermeden eskisinin yerine geçmez.
+- Deneme: `tools/baglanti` (düzeltmesiz Wine'ı 1-2 saniyede çökertir). Yalnız Wine 11.16; sürüm değişince önce bununla hatanın sürdüğüne bak, sonra yeri yeniden bul.
 
 ### Disk
 - `du` yanıltır: APFS kopyalarını her seferinde yeniden sayar. Gerçek boy: `ATTR_CMNEXT_PRIVATESIZE` ya da silmeden önce/sonra `df`.

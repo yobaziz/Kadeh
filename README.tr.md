@@ -13,6 +13,7 @@ Kadeh, Windows oyunlarını Apple Silicon Mac'lerde açan küçük bir uygulama.
 - **Oynamadan önce bil.** Hile koruması yüzünden açılmayan oyunlar, korumanın adıyla birlikte işaretleniyor.
 - **Başka oyunculardan öneri.** Oyunun hangi çevirmenle çalıştığı bildirilmiş ve bilinen sorunları neler.
 - **Neden kapandı?** Oyun çökerse sayfasında tek cümleyle sebebi ve deneyebileceğin tek şey yazıyor.
+- **Steam açılırken donmuyor.** Sebebi Wine'daki nadir bir hataydı.
 
 Değişen her şey [Releases](../../releases) sayfasında.
 
@@ -109,7 +110,6 @@ Kadeh ekran kaydı, erişilebilirlik ya da tam disk erişimi istemez. Oyunlar Be
 
 - Hile korumalı çevrimiçi oyunların çoğu açılmaz. Kadeh bildiklerini işaretler ama listesi tam değildir.
 - Öneriler ve bilinen sorunlar başka oyunculardan ve başka kurulumlardan geliyor. İpucudur, söz değildir.
-- Steam, Wine'daki bir hata yüzünden nadiren açılırken donabilir. **Durdur**'a basıp yeniden aç.
 - Bir oyunun ilk açılışı, Rosetta onu çevirirken yavaş olabilir.
 - Büyütmede ve üretilen karelerde yazılar yumuşar.
 - Bazı oyunlar çözünürlüğü kendileri kaydeder. Biri bulanıksa ayarlarından bir kez en yüksek çözünürlüğü seç.

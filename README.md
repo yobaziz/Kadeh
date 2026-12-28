@@ -13,6 +13,7 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 - **Know before you play.** Games that cannot open because of their anti-cheat are marked, with the name of the protection.
 - **Suggestions from other players.** The translator a game was reported to work with, and its known issues.
 - **Why did it close?** When a game crashes, its page says why in one sentence, with one thing to try.
+- **Steam no longer freezes at start** because of a rare bug in Wine.
 
 Everything that changed is on the [Releases](../../releases) page.
 
@@ -109,7 +110,6 @@ Kadeh never asks for Screen Recording, Accessibility or Full Disk Access, and ga
 
 - Most online games with anti-cheat will not run. Kadeh marks the ones it knows about, but its list is not complete.
 - Suggestions and known issues come from other players and other setups. They are hints, not promises.
-- Steam can rarely freeze while it starts, because of a bug in Wine. Press **Stop** and open it again.
 - The first launch of a game can be slow while Rosetta translates it.
 - On-screen text gets softer with upscaling and in generated frames.
 - Some games save their own resolution. If one looks soft, choose the highest resolution in its settings once.
