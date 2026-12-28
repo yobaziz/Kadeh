@@ -171,7 +171,7 @@ private struct BottleView: View {
                             .padding(EdgeInsets(top: 18, leading: 9, bottom: 6, trailing: 0))
                     }
                     ForEach(games) { game in
-                        item(game.id, game.name) { GamePicture(url: game.icon).clipShape(.rect(cornerRadius: 5)) }
+                        item(game.id, game.name, blocked: GameInfo.of(game)?.antiCheat?.blocks == true) { GamePicture(url: game.icon).clipShape(.rect(cornerRadius: 5)) }
                     }
                 }
                 .listRowInsets(EdgeInsets())
@@ -191,7 +191,7 @@ private struct BottleView: View {
         }
     }
 
-    private func item(_ id: Int, _ name: String, @ViewBuilder icon: () -> some View) -> some View {
+    private func item(_ id: Int, _ name: String, blocked: Bool = false, @ViewBuilder icon: () -> some View) -> some View {
         let selected = id == (game?.id ?? 0)
         return Button { chosen = id; focused = true } label: {
             HStack(spacing: 9) {
@@ -200,6 +200,9 @@ private struct BottleView: View {
                 Spacer(minLength: 0)
                 if id != 0, store.playing[bottle.name]?.contains(id) == true {
                     Circle().fill(.green).frame(width: 7, height: 7).accessibilityLabel(say("Çalışıyor", "Running"))
+                } else if blocked {
+                    Image(systemName: "nosign").font(.system(size: 11)).foregroundStyle(.red)
+                        .accessibilityLabel(say("Hile koruması yüzünden açılmaz", "Will not open because of its anti-cheat"))
                 }
             }
             .padding(.horizontal, 9)

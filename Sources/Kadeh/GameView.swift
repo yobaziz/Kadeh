@@ -33,6 +33,10 @@ struct GameView: View {
                             .disabled(opening || actions.isStopping || actions.isOpeningSteam)
                             .keyboardShortcut(.defaultAction)
                     }
+                    // Yalnızca bilgi: düğme yine çalışır.
+                    if let cheat = GameInfo.of(game)?.antiCheat {
+                        AntiCheatNote(cheat: cheat).padding(.top, 12)
+                    }
                 }
             }
             .padding(.bottom, 34)
@@ -64,6 +68,23 @@ struct GameView: View {
         when.locale = .app
         when.dateTimeStyle = .named
         return say("Son oynama ", "Last played ") + when.localizedString(from: DateComponents(day: -max(days, 0))) + ", " + size
+    }
+}
+
+/// Oyun hiç açılmıyorsa kırmızı işaret ve normal yazı, yalnızca şüpheliyse soluk yazı.
+private struct AntiCheatNote: View {
+    let cheat: GameInfo.AntiCheat
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: cheat.blocks ? "nosign" : "exclamationmark.triangle")
+                .foregroundStyle(cheat.blocks ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .accessibilityHidden(true)
+            Text(cheat.summary)
+                .foregroundStyle(cheat.blocks ? .primary : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Style.small)
     }
 }
 
