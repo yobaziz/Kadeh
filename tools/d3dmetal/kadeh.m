@@ -64,13 +64,27 @@ static int wait_screens(void *args) {
     return 0;
 }
 
-// Şu an kaç ekran açık?
-static int screen_count(void *args) {
+// Açık ekranların sayısı, boylarının toplamı (nokta) ve kaçının Retina olduğu.
+static int screen_sizes(void *args) {
+    struct { int count, heights, sharp; } *all = args;
     CGError (*list)(uint32_t, CGDirectDisplayID *, uint32_t *) = dlsym(RTLD_DEFAULT, "CGGetActiveDisplayList");
+    CGDisplayModeRef (*mode_of)(CGDirectDisplayID) = dlsym(RTLD_DEFAULT, "CGDisplayCopyDisplayMode");
+    size_t (*height)(CGDisplayModeRef) = dlsym(RTLD_DEFAULT, "CGDisplayModeGetHeight");
+    size_t (*pixels)(CGDisplayModeRef) = dlsym(RTLD_DEFAULT, "CGDisplayModeGetPixelHeight");
+    void (*release)(CGDisplayModeRef) = dlsym(RTLD_DEFAULT, "CGDisplayModeRelease");
+    CGDirectDisplayID ids[16];
     uint32_t count = 0;
-    if (!list || list(0, NULL, &count)) count = 0;
-    *(int *)args = count;
+    all->count = all->heights = all->sharp = 0;
+    if (!list || !mode_of || !height || !pixels || !release || list(16, ids, &count)) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        CGDisplayModeRef mode = mode_of(ids[i]);
+        if (!mode) { all->count = 0; return 0; }  // ekran tam o anda değişiyor
+        all->count++;
+        all->heights += height(mode);
+        all->sharp += pixels(mode) > height(mode);
+        release(mode);
+    }
     return 0;
 }
 
-__attribute__((visibility("default"))) int (*__wine_unix_call_funcs[])(void *) = {add_region, load_bridge, screen_percent, wait_screens, screen_count};
+__attribute__((visibility("default"))) int (*__wine_unix_call_funcs[])(void *) = {add_region, load_bridge, screen_percent, wait_screens, screen_sizes};

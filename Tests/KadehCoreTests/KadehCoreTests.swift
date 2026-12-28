@@ -350,6 +350,8 @@ func d3dMetal() async throws {
         try await Task.sleep(for: .seconds(2))
         let open = try store.launch([mouse.path, "30"], title: "açık", in: bottle)
         #expect(try await waitUntil { open.text.contains("ekran ") })
+        let playing = try store.launch([scene.path, "7", "0"], title: "oynarken", in: bottle)
+        #expect(try await waitUntil { playing.text.contains("cizim ") })
         mirror(other.id, of: kCGNullDirectDisplay)
         CGRestorePermanentDisplayConfiguration()
         try await Task.sleep(for: .seconds(4))
@@ -360,6 +362,21 @@ func d3dMetal() async throws {
             #expect(screen.backingScaleFactor > 1 ? drawn > Int(screen.frame.width * 1.2) : drawn == Int(screen.frame.width), "\(drawn)")
         }
         #expect(open.isRunning)
+        #expect(try await waitUntil { !playing.isRunning })
+
+        // Oynarken takılan monitör sonra çıkınca Wine Mac ekranının büyük kiplerini listeden düşürüyordu: Kapalı 1470x956 kalıyordu.
+        mirror(other.id, of: mac.id)
+        try await Task.sleep(for: .seconds(4))
+        let alone = try store.launch([scene.path, "2", "0"], title: "çıktı", in: bottle)
+        #expect(try await waitUntil { !alone.isRunning })
+        #expect(try drawnWidth(alone) > Int(mac.frame.width * 1.2), "\(alone.text)")
+        // Kayıtlı boy yanlış kalsa da ("2560x1664" yazıp 1470x956 göstermek).
+        let wrong = try store.launch([scene.path, "kayit"], title: "kayıt", in: bottle)
+        #expect(try await waitUntil { !wrong.isRunning })
+        #expect(try await waitUntil(3) { wrong.text.contains("KAYIT 0") }, "\(wrong.text)")
+        let again = try store.launch([scene.path, "2", "0"], title: "yanlış kayıt", in: bottle)
+        #expect(try await waitUntil { !again.isRunning })
+        #expect(try drawnWidth(again) > Int(mac.frame.width * 1.2), "\(again.text)")
     }
     store.upscaling = .off
     store.overlay = .medium

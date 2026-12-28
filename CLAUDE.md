@@ -111,6 +111,7 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 
 ### Kare üretme (Kapalı / 2 kat)
 - **60 Hz ekranda 45 -> 60** (`runResampled`), her çözünürlükte: her yenilenme için ara nokta (1/4, 2/4, 3/4) üretilir. 1/4 ve 3/4 noktaları 2/4'ün iki katı sürer.
+- **Kapalı 1470x956 kalıyordu (28 Aralık 2026, iki sebep):** (1) ekran değişince kaydı `EmulateModeset=Y` olan bir program yenilerse büyük kipler düşer; (2) Wine'ın kayıtlı boyu yanlışlıkla 2560x1664 kalırsa kod "değişiklik gerekmiyor" sanıyordu (Performans yine çalışıyordu, kullanıcının kaydında görülen buydu; Wine'ın bunu ne zaman yazdığı bulunamadı). `record_is_right` açılışta, her ekran değişiminde ve **her oyun açılırken** kaydı macOS ile karşılaştırıp yeniletir (oyun, adlı bir olayla `explorer.exe`ye sorar ve yanıtı bekler: `ask_desktop`), `choose_mode` şu anki boya da bakar.
 - **Büyük karede ara kare** (`keskin.h`): Apple'ın parçası en çok 1920x1080 alır ve büyüdükçe yetişmez. Hareket en çok 1280x832 kadar bir karede hesaplatılır (`motion_size`), ince ayrıntı oyunun iki büyük karesinden harekete göre kaydırılıp geri konur. Netlik %45 -> %85-100, ekran kartı ~2,3 ms. Ölçüm: Aviassembly Mac 2560x1664 45 -> 60 (199/199 zamanında, 49 ms); harici 1080p 40 -> 80 yerine 59 -> 118.
 - Üretmek ve göstermek ayrı sıralarda (`painter`): boş ekran karesi beklemek 25 ms'yi bulup oyunu 45 yerine 36'da tutuyordu.
 - Hesap `tools/kopru/ekran-hesap.h` içinde (`ScreenTests.swift` derleyip dener).

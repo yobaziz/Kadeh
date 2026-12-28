@@ -1,6 +1,7 @@
 // Çok ekranlı deneme: seçilen ekranda çerçevesiz tam ekran DX11 sahnesi çizer, gördüğü ekranları ve tıklamaları yazar.
 // Kullanım: ekran.exe <saniye> <ekran: 0 yerleşimde en soldaki> [yük] [tasi]
 // yük: piksel başına döngü sayısı, ekran kartını yormak için. tasi: sürenin yarısında öbür ekrana geçer.
+// ekran.exe kayit: ilk ekranın kayıtlı boyunu bilerek yanlış (en büyük kip) yazar ve çıkar.
 #define UNICODE
 #include <windows.h>
 #include <d3d11.h>
@@ -39,6 +40,14 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM l) {
 
 int WINAPI WinMain(HINSTANCE me, HINSTANCE, LPSTR, int) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (__argc > 1 && !strcmp(__argv[1], "kayit")) {
+        DEVMODEW mode = {}, most = {};
+        mode.dmSize = sizeof(mode);
+        for (DWORD i = 0; EnumDisplaySettingsW(L"\\\\.\\DISPLAY1", i, &mode); i++) if (mode.dmPelsHeight > most.dmPelsHeight) most = mode;
+        most.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        printf("KAYIT %ld\n", ChangeDisplaySettingsExW(L"\\\\.\\DISPLAY1", &most, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr));
+        return 0;
+    }
     int seconds = __argc > 1 ? atoi(__argv[1]) : 5, which = __argc > 2 ? atoi(__argv[2]) : 0;
     float load = __argc > 3 ? (float)atof(__argv[3]) : 0;
     bool move = __argc > 4 && !strcmp(__argv[4], "tasi");

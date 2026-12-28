@@ -25,7 +25,7 @@ NTSYSAPI LONG NTAPI NtProtectVirtualMemory(HANDLE, void **, SIZE_T *, ULONG, ULO
 NTSYSAPI LONG NTAPI NtQueryVirtualMemory(HANDLE, const void *, int, void *, SIZE_T, SIZE_T *);
 
 enum { kWineUnixFuncs = 1000 };                 // Wine: MemoryWineLoadUnixLib
-enum { kAddRegion, kLoadBridge, kScreenPercent, kWaitScreens, kScreenCount };               // kadeh.m içindeki sıra
+enum { kAddRegion, kLoadBridge, kScreenPercent, kWaitScreens, kScreenSizes };               // kadeh.m içindeki sıra
 
 static unix_call_t *dispatcher;
 static ULONG64 self;
@@ -175,7 +175,7 @@ typedef LONG (WINAPI *change_mode_t)(const WCHAR *, DEVMODEW *, HWND, DWORD, voi
 // Ekranın kiplerinden, gerçek pikselinin screen_percent kadarına en uygun olanı seçer. Wine Retina ekranı yarı boyda sayar
 // (1470x956); gerçeği, listedeki aynı biçimli en büyük kiptir (2560x1664, en çok iki katı). Öbür ekranlarda ikisi aynıdır.
 static DEVMODEW choose_mode(const WCHAR *screen, list_modes_t list, BOOL *larger) {
-    DEVMODEW full = {0}, best = {0}, mode = {.dmSize = sizeof(mode)};
+    DEVMODEW full = {0}, now = {.dmSize = sizeof(now)}, best = {0}, mode = {.dmSize = sizeof(mode)};
     // Kayıtlı kip: başka bir oyun ekranı şu an farklı gösteriyor olsa bile asıl boy
     full.dmSize = sizeof(full);
     if (!list(screen, ENUM_REGISTRY_SETTINGS, &full) || !full.dmPelsHeight) return best;
@@ -192,8 +192,10 @@ static DEVMODEW choose_mode(const WCHAR *screen, list_modes_t list, BOOL *larger
             if (distance < closest || (distance == closest && mode.dmDisplayFrequency > best.dmDisplayFrequency)) closest = distance, best = mode;
         }
     }
-    if (best.dmPelsHeight == full.dmPelsHeight) best.dmPelsWidth = 0;  // değişiklik gerekmiyor
-    *larger = best.dmPelsHeight > full.dmPelsHeight;
+    // Kayıt yanlış kalmış olabilir (2560x1664 yazıp 1470x956 göstermek gibi); şu anki boyla karşılaştırılır.
+    if (!list(screen, ENUM_CURRENT_SETTINGS, &now)) now = full;
+    if (best.dmPelsHeight == full.dmPelsHeight && best.dmPelsHeight == now.dmPelsHeight) best.dmPelsWidth = 0;  // değişiklik gerekmiyor
+    *larger = best.dmPelsHeight > now.dmPelsHeight;
     return best;
 }
 
@@ -225,6 +227,8 @@ static void resize_screens(void) {
             if (best[i].dmPelsWidth && larger[i] == first) change(screen[i].DeviceName, &best[i], NULL, CDS_FULLSCREEN, NULL);
 }
 
+static void ask_desktop(void);
+
 // Programın ilk komutunun yerine geçer: ekranı ayarlar, asıl komutu geri koyar ve programı başlatır.
 static DWORD WINAPI first_step(void *peb) {
     void *page = entry;
@@ -234,6 +238,7 @@ static DWORD WINAPI first_step(void *peb) {
     for (unsigned i = 0; i < sizeof(entry_bytes); i++) entry[i] = entry_bytes[i];
     NtProtectVirtualMemory((HANDLE)-1, &page, &size, old, &old);
     NtFlushInstructionCache((HANDLE)-1, entry, sizeof(entry_bytes));
+    ask_desktop();
     resize_screens();
     volatile DWORD result = ((DWORD (WINAPI *)(void *))entry)(peb);
     return result;
@@ -274,34 +279,102 @@ static void forget_screens(void) {
     NtClose(video);
 }
 
+// Wine'ın ekran kaydı macOS'takiyle aynı mı? Kaydı EmulateModeset=Y olan bir program (Steam, açık oyun) yenilerse Mac ekranının
+// büyük kipleri düşer: en büyük 1470x956 kalır, "tam çözünürlük" de o olur.
+static BOOL record_is_right(list_screens_t screens, list_modes_t list) {
+    struct { int count, heights, sharp; } real = {0}, listed = {0};
+    unix_call(self, kScreenSizes, &real);
+    if (!real.count) return TRUE;
+    DISPLAY_DEVICEW screen = {.cb = sizeof(screen)};
+    for (DWORD i = 0; i < 16 && screens(NULL, i, &screen, 0); i++) {
+        DEVMODEW full = {.dmSize = sizeof(full)}, mode = {.dmSize = sizeof(mode)};
+        if (!(screen.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
+        listed.count++;
+        if (!list(screen.DeviceName, ENUM_REGISTRY_SETTINGS, &full)) continue;
+        listed.heights += full.dmPelsHeight;
+        for (DWORD k = 0; list(screen.DeviceName, k, &mode); k++)
+            if (mode.dmPelsHeight > full.dmPelsHeight) { listed.sharp++; break; }
+    }
+    return real.count == listed.count && real.heights == listed.heights && real.sharp <= listed.sharp;
+}
+
+NTSTATUS NTAPI NtDelayExecution(BOOLEAN alertable, const LARGE_INTEGER *time);
+NTSTATUS NTAPI NtCreateEvent(HANDLE *event, ACCESS_MASK access, const OBJECT_ATTRIBUTES *at, int type, BOOLEAN set);
+NTSTATUS NTAPI NtSetEvent(HANDLE event, LONG *before);
+static list_screens_t desk_screens;
+static list_modes_t desk_list;
+static ULONG_PTR (WINAPI *desk_call)(ULONG);
+static volatile LONG repairing;
+
+// Kayıt yanlışsa siler ve yeniletir. Yenilerken başka bir program araya girebilir: birkaç kez dener.
+static void repair_record(void) {
+    enum { kDisplayModeChanged = 6 };  // Wine 11.16, ntuser.h: NtUserCallNoParam_DisplayModeChanged
+    LARGE_INTEGER moment = {.QuadPart = -500000};  // 50 ms
+    while (InterlockedExchange(&repairing, 1)) NtDelayExecution(FALSE, &moment);
+    for (int i = 0; i < 4 && !record_is_right(desk_screens, desk_list); i++) {
+        forget_screens();
+        desk_call(kDisplayModeChanged);
+        NtDelayExecution(FALSE, &moment);
+    }
+    InterlockedExchange(&repairing, 0);
+}
+
+static HANDLE open_event(const WCHAR *path) {
+    OBJECT_ATTRIBUTES at;
+    UNICODE_STRING name;
+    HANDLE event;
+    RtlInitUnicodeString(&name, path);
+    InitializeObjectAttributes(&at, &name, OBJ_OPENIF, NULL, NULL);
+    return NtCreateEvent(&event, EVENT_ALL_ACCESS, &at, 1 /* kendiliğinden sıfırlanan */, FALSE) < 0 ? NULL : event;
+}
+static const WCHAR kAsk[] = L"\\BaseNamedObjects\\kadeh-ekran-sor", kDone[] = L"\\BaseNamedObjects\\kadeh-ekran-tamam";
+
+// Masaüstü süreci: açılan her oyunun sorusuna kaydı denetleyip yanıt verir.
+static DWORD WINAPI answer_games(void *context) {
+    HANDLE ask = open_event(kAsk), done = open_event(kDone);
+    if (!ask || !done) return 0;
+    while (!NtWaitForSingleObject(ask, FALSE, NULL)) {
+        repair_record();
+        NtSetEvent(done, NULL);
+    }
+    return 0;
+}
+
+// Oyun: ekran listesine bakmadan önce kaydın doğru olduğundan emin olur. Yanıt gelmezse en çok iki saniye bekler.
+static void ask_desktop(void) {
+    HANDLE ask = open_event(kAsk), done = open_event(kDone);
+    LARGE_INTEGER none = {0}, most = {.QuadPart = -20000000};
+    if (ask && done) {
+        NtWaitForSingleObject(done, FALSE, &none);  // önceki sorudan kalan yanıtı at
+        NtSetEvent(ask, NULL);
+        NtWaitForSingleObject(done, FALSE, &most);
+    }
+    if (ask) NtClose(ask);
+    if (done) NtClose(done);
+}
+
 static DWORD WINAPI watch_screens(void *context) {
     static const WCHAR dll[] = L"user32.dll", dll2[] = L"win32u.dll";
-    enum { kDisplayModeChanged = 6 };  // Wine 11.16, ntuser.h: NtUserCallNoParam_DisplayModeChanged
     UNICODE_STRING name;
     HMODULE user32, win32u;
-    list_screens_t screens;
-    ULONG_PTR (WINAPI *call)(ULONG);
-    ANSI_STRING a = {19, 20, "EnumDisplayDevicesW"}, b = {17, 18, "NtUserCallNoParam"};
+    HANDLE thread;
+    ANSI_STRING a = {19, 20, "EnumDisplayDevicesW"}, b = {17, 18, "NtUserCallNoParam"}, c = {20, 21, "EnumDisplaySettingsW"};
     RtlInitUnicodeString(&name, dll);
-    if (LdrLoadDll(NULL, 0, &name, &user32) || LdrGetProcedureAddress(user32, &a, 0, (void **)&screens)) return 0;
+    if (LdrLoadDll(NULL, 0, &name, &user32) || LdrGetProcedureAddress(user32, &a, 0, (void **)&desk_screens) ||
+        LdrGetProcedureAddress(user32, &c, 0, (void **)&desk_list)) return 0;
     RtlInitUnicodeString(&name, dll2);
-    if (LdrLoadDll(NULL, 0, &name, &win32u) || LdrGetProcedureAddress(win32u, &b, 0, (void **)&call)) return 0;
+    if (LdrLoadDll(NULL, 0, &name, &win32u) || LdrGetProcedureAddress(win32u, &b, 0, (void **)&desk_call)) return 0;
+    if (!RtlCreateUserThread((HANDLE)-1, NULL, FALSE, 0, 0, 0, answer_games, NULL, &thread, NULL)) NtClose(thread);
 
-    BOOL check = FALSE;
+    BOOL check = TRUE;
     for (;;) {
-        int event = check ? 1000 : -1;  // olay yokken uyur; değişiklikten sonra bir saniye durulunca bir kez denetler
+        int event = check ? 1000 : -1;  // olay yokken uyur; açılışta ve değişiklikten bir saniye sonra denetler
         unix_call(self, kWaitScreens, &event);
         if (event == -2) return 0;
         if (event == 1) forget_screens();
         if (event >= 0) { check = TRUE; continue; }
         check = FALSE;
-        int real = 0, listed = 0;
-        DISPLAY_DEVICEW screen = {.cb = sizeof(screen)};
-        unix_call(self, kScreenCount, &real);
-        for (DWORD i = 0; i < 16 && screens(NULL, i, &screen, 0); i++) listed += screen.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
-        if (!real || real == listed) continue;
-        forget_screens();
-        call(kDisplayModeChanged);
+        repair_record();
     }
 }
 
