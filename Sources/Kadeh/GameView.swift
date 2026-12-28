@@ -37,6 +37,9 @@ struct GameView: View {
                     if let cheat = GameInfo.of(game)?.antiCheat {
                         AntiCheatNote(cheat: cheat).padding(.top, 12)
                     }
+                    if !playing, !opening, let failure = store.failures[bottle.name]?[game.id] {
+                        FailureNote(failure: failure, store: store).padding(.top, 12)
+                    }
                 }
             }
             .padding(.bottom, 34)
@@ -84,6 +87,31 @@ private struct AntiCheatNote: View {
             Text(cheat.summary)
                 .foregroundStyle(cheat.blocks ? .primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Style.small)
+    }
+}
+
+/// Oyun hatayla kapandıysa sebebi, tek öneri ve kaydı.
+private struct FailureNote: View {
+    let failure: GameFailure
+    let store: BottleStore
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(failure.summary).textSelection(.enabled)
+                if let advice = failure.advice { Text(advice).foregroundStyle(.secondary) }
+                Button(say("Logu aç", "Open the log")) {
+                    store.wantedLog = failure.run
+                    openWindow(id: "kayitlar")
+                }
+                .buttonStyle(.plain)
+                .underline()
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .font(Style.small)
     }

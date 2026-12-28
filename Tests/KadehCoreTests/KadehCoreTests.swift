@@ -437,6 +437,8 @@ func ornekler() throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try TinyExe.write(TinyExe.crash, to: folder.appending(path: "coken.exe"))
     try TinyExe.write(TinyExe.exit7, to: folder.appending(path: "hata7.exe"))
+    try TinyExe.write(TinyExe.callImport, importing: ("eksik.dll", "Islev"), to: folder.appending(path: "eksikdosya.exe"))
+    try TinyExe.write(TinyExe.callImport, importing: ("kernel32.dll", "KadehIcinYok"), to: folder.appending(path: "eksikislev.exe"))
     for bits in [64, 32] {
         let target = folder.appending(path: "ucgen\(bits).exe")
         try? FileManager.default.removeItem(at: target)
@@ -533,4 +535,75 @@ func gameProfilesReachGames() async throws {
         await store.stop(bottle)
         #expect(try await waitUntil(15) { store.busy.isEmpty })
     }
+}
+
+/// Üç bozuk "oyun" gerçek Wine'da çöker; sebep doğru oyunda görünmeli. Steam'in yerini tutan toplu iş dosyası,
+/// Windows'un verdiği çıkış kodunu söyler, test onu Steam'in kayıt biçiminde yazar.
+@MainActor @Test(.timeLimit(.minutes(4)))
+func failedGamesAreExplained() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = BottleStore(paths: testPaths(root))
+    try await store.create("sebep")
+    let bottle = try #require(store.bottles.first), files = FileManager.default
+    let steam = bottle.steam.deletingLastPathComponent(), windows = #"C:\Program Files (x86)\Steam\steamapps\common\"#
+    let gameLog = steam.appending(path: "logs/gameprocess_log.txt")
+    try files.createDirectory(at: gameLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+    let time = DateFormatter()
+    time.locale = Locale(identifier: "en_US_POSIX")
+    time.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    func ended(_ id: Int, _ name: String, code: String, at date: Date) -> String {
+        let now = time.string(from: date)
+        return "[\(now)] AppID \(id) adding PID \(id) as a tracked process \"\"\(windows)\(name)\\oyun.exe\"\"\r\n"
+            + "[\(now)] AppID \(id) no longer tracking PID \(id), exit code \(code)\r\n[\(now)] Remove \(id) from running list\r\n"
+    }
+    // Kadeh açılmadan önceki çökme gösterilmemeli.
+    try Data(ended(4, "Normal", code: "-1073741819", at: .now.addingTimeInterval(-3600)).utf8).write(to: gameLog)
+
+    let programs: [(id: Int, name: String, code: [UInt8], importing: (dll: String, function: String)?)] = [
+        (1, "Coken", TinyExe.crash, nil), (2, "Eksik", TinyExe.callImport, ("eksik.dll", "Islev")),
+        (3, "Islev", TinyExe.callImport, ("kernel32.dll", "KadehIcinYok")), (4, "Normal", TinyExe.exit7, nil),
+    ]
+    var script = "@echo off\r\n"
+    for program in programs {
+        let folder = steam.appending(path: "steamapps/common/\(program.name)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try TinyExe.write(program.code, importing: program.importing, to: folder.appending(path: "oyun.exe"))
+        try Data(#""appid" "\#(program.id)" "name" "\#(program.name)" "StateFlags" "4" "installdir" "\#(program.name)""#.utf8)
+            .write(to: steam.appending(path: "steamapps/appmanifest_\(program.id).acf"))
+        script += "\"\(windows)\(program.name)\\oyun.exe\"\r\necho KOD \(program.id) %errorlevel%\r\n"
+    }
+    // Bottle açık kalsın diye bekler. Penceresizdir: öndeki pencereyi bekleyen testlerin odağını kapmaz.
+    try Data((script + "ping -n 120 127.0.0.1 >nul\r\n").utf8).write(to: bottle.url.appending(path: "drive_c/dene.bat"))
+    store.refreshGames(in: bottle)
+
+    let run = try store.launch(["cmd", "/c", #"C:\dene.bat"#], title: "Steam", in: bottle)
+    #expect(try await waitUntil { run.text.contains("KOD 4") }, "\(run.text.suffix(2000))")
+    // Kısa bir program kapanınca Kadeh, Steam'in kaydını izlemeye başlar.
+    try store.launch(["cmd", "/c", "exit"], title: "kısa", in: bottle)
+    try await Task.sleep(for: .seconds(3))
+    #expect(run.isRunning)
+    #expect(store.failures["sebep"] == nil)
+
+    let file = try FileHandle(forWritingTo: gameLog)
+    try file.seekToEnd()
+    for program in programs {
+        let code = try #require(run.text.firstMatch(of: try Regex("KOD \(program.id) (-?\\d+)", as: (Substring, Substring).self)).map { String($0.1) })
+        try file.write(contentsOf: Data(ended(program.id, program.name, code: code, at: .now.addingTimeInterval(1)).utf8))
+    }
+    #expect(try await waitUntil(15) { store.failures["sebep"]?.count == 3 }, "\(store.failures)")
+    #expect(store.failures["sebep"] == [
+        1: GameFailure(reason: .crashed, run: run.id),
+        2: GameFailure(reason: .missingFile("eksik.dll"), run: run.id),
+        3: GameFailure(reason: .missingFunction("kernel32.dll.KadehIcinYok"), run: run.id),
+    ])
+    // Yeniden açılan oyunun eski mesajı kalkar.
+    try file.write(contentsOf: Data("[t] AppID 1 adding PID 9 as a tracked process \"\"\(windows)Coken\\oyun.exe\"\"\r\n".utf8))
+    #expect(try await waitUntil(10) { store.failures["sebep"]?[1] == nil })
+    // Durdur'dan sonra yazılan kapanış hata sayılmaz.
+    await store.stop(bottle)
+    try file.write(contentsOf: Data(ended(1, "Coken", code: "-1073741819", at: .now.addingTimeInterval(1)).utf8))
+    #expect(try await waitUntil(15) { store.busy.isEmpty })
+    #expect(store.failures["sebep"]?[1] == nil)
 }

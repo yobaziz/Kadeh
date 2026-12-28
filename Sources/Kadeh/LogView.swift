@@ -34,6 +34,11 @@ struct LogWindow: View {
         .frame(minWidth: 520, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
         .navigationTitle(say("Kayıtlar", "Logs"))
         .id(language)
+        .onChange(of: store.wantedLog, initial: true) {
+            guard let wanted = store.wantedLog else { return }
+            shown = wanted
+            store.wantedLog = nil
+        }
     }
 }
 

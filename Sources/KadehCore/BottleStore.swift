@@ -75,6 +75,15 @@ public final class BottleStore {
     public private(set) var opening: [String: Int] = [:]
     private var profiles: [String: GameProfile] = [:]
     @ObservationIgnored private var gameLogs: [String: LogTail] = [:]
+    /// Hatayla kapanan oyunlar, yeniden açılana kadar.
+    public private(set) var failures: [String: [Int: GameFailure]] = [:]
+    /// Kayıt penceresi bu programın kaydını göstersin.
+    public var wantedLog: Run.ID?
+    @ObservationIgnored private var ends: [String: GameEnds] = [:]
+    /// Durdur'a basılmış bottle'lar: oradaki kapanış hata sayılmaz.
+    @ObservationIgnored private var stopped: Set<String> = []
+    /// Steam'in kaydı eski oyunları da anlatır; Kadeh açılmadan bitenler gösterilmez.
+    @ObservationIgnored private let opened = Date.now
 
     public func refreshGames(in bottle: Bottle) {
         let found = SteamLibrary.games(in: bottle.url)
@@ -93,6 +102,7 @@ public final class BottleStore {
     @discardableResult
     public func play(_ game: SteamGame, in bottle: Bottle, verbose: Bool = false) async throws -> Run {
         opening[bottle.name] = game.id
+        failures[bottle.name]?[game.id] = nil
         do {
             let run = try await launchSteam(in: bottle, game: game, verbose: verbose)
             Task {
@@ -124,12 +134,31 @@ public final class BottleStore {
         SteamLibrary.update(&now, with: text)
         if now != playing[bottle] ?? [] { playing[bottle] = now }
         if let id = opening[bottle], now.contains(id) { opening[bottle] = nil }
+        explainEnds(text, of: bottle)
+    }
+
+    /// Yalnızca okur ve gösterir: burada bir şey ters giderse mesaj çıkmaz, o kadar.
+    private func explainEnds(_ text: String, of bottle: String) {
+        let ended = ends[bottle, default: GameEnds()].read(text)
+        for id in playing[bottle] ?? [] where failures[bottle]?[id] != nil { failures[bottle]?[id] = nil }
+        for end in ended where end.date >= opened && !stopped.contains(bottle) {
+            guard let game = games[bottle]?.first(where: { $0.id == end.game }) else { continue }
+            // Oyunlar Steam'in alt süreçleridir, hepsi onun kaydına yazar.
+            let run = runs.last { $0.bottle == bottle && $0.tail != nil && $0.title == Self.steamTitle }
+            let log = run?.logFile
+            Task {
+                let reason = await Task.detached { GameFailure.reason(code: end.code, log: GameFailure.end(of: log), folder: game.folder) }.value
+                guard let reason, playing[bottle]?.contains(end.game) != true, opening[bottle] != end.game else { return }
+                failures[bottle, default: [:]][end.game] = GameFailure(reason: reason, run: run?.id)
+            }
+        }
     }
 
     private func forgetGames(of bottle: String) {
         gameLogs.removeValue(forKey: bottle)?.stop()
         playing[bottle] = nil
         opening[bottle] = nil
+        ends[bottle] = nil
     }
 
     @ObservationIgnored private var watching: Set<String> = []
@@ -270,6 +299,7 @@ public final class BottleStore {
             DispatchQueue.main.async { MainActor.assumeIsolated { run?.append(text) } }
         }
         busy.insert(bottle.name)
+        stopped.remove(bottle.name)
         runs.insert(run, at: 0)
         trimRuns(of: bottle.name)
         saveGameSettings()
@@ -473,6 +503,7 @@ public final class BottleStore {
 
     /// Bottle içindeki bütün Windows programlarını kapatır.
     public func stop(_ bottle: Bottle) async {
+        stopped.insert(bottle.name)
         let active = runs.filter { $0.bottle == bottle.name && $0.isRunning }
         for run in active { run.stopRequested = true }
         _ = try? await wine.run(wine.server, ["-k"], prefix: bottle.url)
