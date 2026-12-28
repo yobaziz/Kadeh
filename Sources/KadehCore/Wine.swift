@@ -124,6 +124,24 @@ struct Wine: Sendable {
         try? Data("\(overlay.rawValue) \(fpsLimit) \(upscaling.rawValue) \(generatesFrames ? 1 : 0) \(Language.isEnglish ? 1 : 0)\n".utf8).write(to: gameSettings, options: .atomic)
     }
 
+    /// Oyuna özel ayarlar. Köprü burada oyunun `steamapps/common` altındaki klasör adıyla arar (tools/kopru/oyun.h).
+    private func profileFile(_ folder: String) -> URL { paths.bottles.appending(path: ".oyunlar").appending(path: folder) }
+
+    func readProfile(_ folder: String) -> GameProfile {
+        (try? String(contentsOf: profileFile(folder), encoding: .utf8)).flatMap { GameProfile(text: $0) } ?? GameProfile()
+    }
+
+    /// Boş ayarın dosyası olmaz: oyun genel ayarı kullanır.
+    func writeProfile(_ profile: GameProfile, _ folder: String) throws {
+        let file = profileFile(folder), files = FileManager.default
+        if profile.isEmpty {
+            if files.fileExists(atPath: file.path) { try files.removeItem(at: file) }
+        } else {
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(profile.text.utf8).write(to: file, options: .atomic)
+        }
+    }
+
     func environment(prefix: URL, verbose: Bool) -> [String: String] {
         // Bütün ortamı devretmek yerine yalnızca gerekenleri veriyoruz: her açılış aynı davransın.
         let inherited = ProcessInfo.processInfo.environment

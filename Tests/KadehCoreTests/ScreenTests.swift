@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import KadehCore
 
 /// Köprünün ekran hesabı C'dedir (tools/kopru/ekran-hesap.h); aynı başlık dosyasını derleyip sonuçlarına bakar.
 @Test func frameGenerationPlanPerScreen() throws {
@@ -58,4 +59,14 @@ import Testing
         if resamples { #expect(line[3] == "\(frames)") }
         #expect(line[4] == motion, "\(size)")
     }
+}
+
+/// Arayüzün yazdığı boylar `kadeh.dll`in seçtikleriyle aynı olmalı (gerçek kip listelerinden).
+@Test func upscalingSizesMatchBridge() {
+    typealias S = ScreenSizes.Size
+    let mac = [S(1470, 956), S(1280, 832), S(1024, 665), S(1710, 1112), S(2048, 1332), S(2560, 1664), S(2940, 1912), S(1440, 900), S(1920, 1080)].filter { $0.height != 1912 }
+    #expect(ScreenSizes.choose(full: S(1470, 956), from: mac) == [S(2560, 1664), S(2048, 1332), S(1710, 1112), S(1280, 832)])
+    let monitor = [S(1920, 1080), S(1600, 900), S(1280, 720), S(1024, 576), S(1280, 1024), S(3840, 2160)].filter { $0.width != 3840 }
+    #expect(ScreenSizes.choose(full: S(1920, 1080), from: monitor) == [S(1920, 1080), S(1600, 900), S(1280, 720), S(1024, 576)])
+    #expect(ScreenSizes.choose(full: S(800, 600), from: []).first == S(800, 600))
 }

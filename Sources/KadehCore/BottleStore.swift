@@ -65,6 +65,73 @@ public final class BottleStore {
     @ObservationIgnored public var generatesFrames = false { didSet { saveGameSettings() } }
     private func saveGameSettings() { wine.writeGameSettings(overlay: overlay, fpsLimit: fpsLimit, upscaling: upscaling, generatesFrames: generatesFrames) }
 
+    // MARK: Oyunlar
+
+    /// Bottle başına Steam'de kurulu oyunlar.
+    public private(set) var games: [String: [SteamGame]] = [:]
+    /// Steam'in açık saydığı oyunlar.
+    public private(set) var playing: [String: Set<Int>] = [:]
+    /// "Oyna"ya basılmış, henüz açılmamış oyun.
+    public private(set) var opening: [String: Int] = [:]
+    private var profiles: [String: GameProfile] = [:]
+    @ObservationIgnored private var gameLogs: [String: LogTail] = [:]
+
+    public func refreshGames(in bottle: Bottle) {
+        let found = SteamLibrary.games(in: bottle.url)
+        for game in found where profiles[game.folder] == nil { profiles[game.folder] = wine.readProfile(game.folder) }
+        if games[bottle.name] != found { games[bottle.name] = found }
+    }
+
+    public func profile(of game: SteamGame) -> GameProfile { profiles[game.folder] ?? GameProfile() }
+
+    public func setProfile(_ profile: GameProfile, of game: SteamGame) throws {
+        try wine.writeProfile(profile, game.folder)
+        profiles[game.folder] = profile
+    }
+
+    /// Oyunu Steam üzerinden açar; Steam kapalıysa önce o açılır.
+    @discardableResult
+    public func play(_ game: SteamGame, in bottle: Bottle, verbose: Bool = false) async throws -> Run {
+        opening[bottle.name] = game.id
+        do {
+            let run = try await launchSteam(in: bottle, game: game, verbose: verbose)
+            Task {
+                // Steam giriş ya da onay bekliyor olabilir: düğme sonsuza dek "Açılıyor" demesin.
+                try? await Task.sleep(for: .seconds(90))
+                if opening[bottle.name] == game.id { opening[bottle.name] = nil }
+            }
+            return run
+        } catch {
+            opening[bottle.name] = nil
+            throw error
+        }
+    }
+
+    /// Hangi oyunun açık olduğunu Steam'in kendi kaydından öğrenir. Dosya değişmedikçe iş yapmaz.
+    /// `fresh`: Steam şimdi açılıyor, dosyada yazanlar önceki açılıştan kalma.
+    private func watchGames(of bottle: Bottle, fresh: Bool = false) {
+        guard gameLogs[bottle.name] == nil else { return }
+        let log = bottle.steam.deletingLastPathComponent().appending(path: "logs/gameprocess_log.txt")
+        // Dosya Steam'in: ne kadar büyürse büyüsün kısaltma.
+        gameLogs[bottle.name] = try? LogTail(url: log, maxFileSize: .max, fromEnd: fresh) { [weak self] text in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.gameLog(text, of: bottle.name) } }
+        }
+    }
+
+    private func gameLog(_ text: String, of bottle: String) {
+        guard gameLogs[bottle] != nil else { return }
+        var now = playing[bottle] ?? []
+        SteamLibrary.update(&now, with: text)
+        if now != playing[bottle] ?? [] { playing[bottle] = now }
+        if let id = opening[bottle], now.contains(id) { opening[bottle] = nil }
+    }
+
+    private func forgetGames(of bottle: String) {
+        gameLogs.removeValue(forKey: bottle)?.stop()
+        playing[bottle] = nil
+        opening[bottle] = nil
+    }
+
     @ObservationIgnored private var watching: Set<String> = []
     private let paths: Paths
     private let wine: Wine
@@ -303,7 +370,7 @@ public final class BottleStore {
     }
 
     @discardableResult
-    public func launchSteam(in bottle: Bottle, verbose: Bool = false) async throws -> Run {
+    public func launchSteam(in bottle: Bottle, game: SteamGame? = nil, verbose: Bool = false) async throws -> Run {
         // Siyah pencere düzeltmesi köprüde; çevirmen kapalıyken çalışmaz.
         if graphics(of: bottle) == .off { try setGraphics(.dxmt, for: bottle) }
         if !busy.contains(bottle.name) { await shareWindowsFiles(of: bottle.url) }
@@ -318,7 +385,10 @@ public final class BottleStore {
             try? wine.installVulkanLoader(steam: folder, windows: bottle.url.appending(path: "drive_c/windows"))
         }
         let logSize = care.logSize
-        let run = try launch([bottle.steam.path], title: Self.steamTitle, in: bottle,
+        watchGames(of: bottle, fresh: !busy.contains(bottle.name))
+        // Steam açıkken ikinci steam.exe yalnızca isteği iletip kapanır.
+        let run = try launch([bottle.steam.path] + (game.map { ["-applaunch", String($0.id)] } ?? []),
+                             title: game != nil && busy.contains(bottle.name) ? game!.name : Self.steamTitle, in: bottle,
                              directory: folder, verbose: verbose)
         if graphics == .d3dMetal {
             // Steam açılırken kendini güncellerse arayüz klasörü yenilenir; dosyaları ilk dakikalarda yerinde tut.
@@ -332,6 +402,7 @@ public final class BottleStore {
         }
         Task {
             try? await Task.sleep(for: .seconds(60))
+            if busy.contains(bottle.name) { watchGames(of: bottle) }  // ilk açılışta dosya henüz yoktu
             if care.crashes(since: logSize) >= 3 { steamTrouble = bottle.name }
         }
         return run
@@ -442,12 +513,14 @@ public final class BottleStore {
             let mark = Task {
                 try await Task.sleep(for: .milliseconds(500))
                 busy.insert(bottle.name)
+                watchGames(of: bottle)
             }
             _ = try? await wine.run(wine.server, ["-w"], prefix: bottle.url)
             mark.cancel()
             watching.remove(bottle.name)
             guard !runs.contains(where: { $0.bottle == bottle.name && $0.isRunning }) else { return }
             busy.remove(bottle.name)
+            forgetGames(of: bottle.name)
             for run in runs where run.bottle == bottle.name {
                 run.tail?.stop()
                 run.tail = nil

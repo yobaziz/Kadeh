@@ -47,6 +47,19 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Dil: `say("Türkçe", "English")`, iki dil yan yana. Ayar `dil` (boş: Mac'in dili). Köprü dili `.oyun-ayari`nın 5. sayısından okur. Log satırları hep Türkçe.
 - Görünüm: ayar `gorunum` (boş: Mac ile aynı), `NSApp.appearance` ile bütün pencerelere uygulanır.
 
+### Arayüz ve oyunlar (28 Aralık 2026)
+- **Tasarım dili** (`Style.swift`, kullanıcı taslağı onayladı): oyun önde, tek renk (simgedeki şarap, yalnız ana düğmede), kutu yok, satırları ince çizgi ayırır, seçenekler tıklayınca açılır, açıklama cümlesi yerine sonuç yazar (`1710 × 1112`), üç yazı boyu (26/13/12). Yeni ekran da böyle olsun. Taslak: `.build/tasarim/`.
+- Solda Genel + kurulu Steam oyunları; sağda oyun (kapak, Oyna, ayarlar) ya da Genel (Steam, ortak ayar, çevirmen, bottle seçimi). Az kullanılanlar `•••` menüsünde, kayıtlar ayrı pencerede.
+- **Oyuna özel ayar:** `Bottles/.oyunlar/<steamapps/common altındaki klasör adı>`, dört sayı (`<gösterge> <sınır> <büyütme> <kare üretme>`), `-1` = genel ayar. Arayüz de köprü de bu dosyayı okur, başka kopyası yok. Dosya yoksa ya da bozuksa genel ayar geçerli. Köprü oyunu programın Windows yolundan tanır (`tools/kopru/oyun.h`, iki çevirmen, 64/32 bit); bu yüzden Steam'in içinden açılınca da geçerli. Soluk değer genelden gelir; genelle aynı değeri seçmek özel ayarı kaldırır.
+- Çevirmen oyun başına değil, bottle başına: Steam ve oyunlar aynı Wine kopyasında çalışır.
+- Oyun listesi Steam'in `appmanifest_*.acf` dosyalarından, kapak/simge `appcache/librarycache`'ten okunur (hiçbir şey indirilmez, değiştirilmez). Pencereye dönünce ve bir oyun açılıp kapanınca yenilenir.
+- "Oyna": `steam.exe -applaunch <numara>`; Steam kapalıysa önce o açılır. Açık oyun Steam'in `logs/gameprocess_log.txt` kaydından anlaşılır (dosya olayı, yoklama yok); "Client version" satırı Steam'in yeniden açıldığını gösterir.
+- Arayüzdeki boylar `ScreenSizes.swift`te hesaplanır; `kadeh.dll`deki `choose_mode` ile aynı kalmalı.
+- Oyun içi ayarları okuma/değiştirme (NVIDIA Experience gibi) istenince: önce yalnız çözünürlüğü göstermek. Değiştirmek her oyuna ayrı kod ister, ertelendi.
+- Gerçek Steam'le deneme: `KADEH_OYNA=<oyun numarası> swift test --filter realGame` (bottle boşken).
+- Kenar çubuğu `List` olmalı: `ScrollView` ile satırlar 32 nokta aşağıda çiziliyor, tıklama bir alttaki oyunu seçiyordu (macOS 27).
+- Boş ev (`CFFIXED_USER_HOME`) klasörleri ayırır ama **tercihleri ayırmaz**: `defaults` gerçek Kadeh ile ortaktır.
+
 ### Disk
 - `du` yanıltır: APFS kopyalarını her seferinde yeniden sayar. Gerçek boy: `ATTR_CMNEXT_PRIVATESIZE` ya da silmeden önce/sonra `df`.
 - Üç Wine klasörü birlikte gerçekte ~870 MB (görünen ~2,4 GB). İndirilen arşivler kurulum bitince silinir.

@@ -482,3 +482,55 @@ func ornekler() throws {
     try wine.installVulkanLoader(steam: steam, windows: windows)
     #expect(try Data(contentsOf: target) == Data("asil".utf8))
 }
+
+/// Oyunun kendi ayarı yalnızca o oyuna uygulanmalı (iki çevirmende, 64 ve 32 bit); dosyası bozuksa genel ayar geçerli olmalı.
+@MainActor @Test(.enabled(if: FileManager.default.fileExists(atPath: testPaths(URL(filePath: "/yok")).d3dMetalWine.path)), .timeLimit(.minutes(4)))
+func gameProfilesReachGames() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = BottleStore(paths: testPaths(root))
+    try await store.create("oyunlar")
+    let bottle = try #require(store.bottles.first), files = FileManager.default
+    let steam = bottle.steam.deletingLastPathComponent(), folder = steam.appending(path: "steamapps/common/Güzel Oyun/bin")
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data(#""appid" "10" "name" "Güzel" "StateFlags" "4" "installdir" "Güzel Oyun""#.utf8).write(to: steam.appending(path: "steamapps/appmanifest_10.acf"))
+    let mouse = URL(filePath: #filePath).appending(path: "../../../tools/fare/fare.exe").standardized
+    for file in [mouse, triangle(64), triangle(32)] { try files.copyItem(at: file, to: folder.appending(path: file.lastPathComponent)) }
+    store.refreshGames(in: bottle)
+    let game = try #require(store.games["oyunlar"]?.first)
+
+    func width(_ program: URL) async throws -> Int {
+        let run = try store.launch([program.path, "1"], title: "ekran", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(try await waitUntil(3) { run.text.contains("ekran ") }, "\(run.text)")
+        return try #require(run.text.firstMatch(of: /ekran (\d+)x\d+/).flatMap { Int($0.1) })
+    }
+    func milliseconds(_ program: URL) async throws -> Int {
+        let run = try store.launch([program.path, "120"], title: "sınır", in: bottle)
+        #expect(try await waitUntil { !run.isRunning })
+        #expect(try await waitUntil(3) { run.text.contains("TAMAM") }, "\(run.text)")
+        return try #require(run.text.firstMatch(of: /120 kare, (\d+) ms: TAMAM/).flatMap { Int($0.1) })
+    }
+    var profile = GameProfile()
+    profile.upscaling = Upscaling.performance.rawValue
+    profile.fpsLimit = 30
+    try store.setProfile(profile, of: game)
+    let mine = folder.appending(path: "fare.exe")
+    for graphics in [Graphics.d3dMetal, .dxmt] {
+        try store.setGraphics(graphics, for: bottle)
+        if graphics == .d3dMetal {
+            let full = try await width(mouse)
+            #expect(try await width(mine) < full)
+            // Genel ayar sonradan değişse de oyununki kalır, dokunulmayan değer genelden gelir.
+            try Data("bozuk".utf8).write(to: root.appending(path: "Bottles/.oyunlar/Güzel Oyun"))
+            #expect(try await width(mine) == full)
+            try store.setProfile(profile, of: game)
+        }
+        for bits in [64, 32] {
+            #expect((3_700...5_500).contains(try await milliseconds(folder.appending(path: "ucgen\(bits).exe"))), "\(graphics) \(bits)")
+        }
+        #expect(try await milliseconds(triangle(64)) < 3_500)
+        await store.stop(bottle)
+        #expect(try await waitUntil(15) { store.busy.isEmpty })
+    }
+}

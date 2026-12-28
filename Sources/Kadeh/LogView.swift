@@ -2,6 +2,41 @@ import AppKit
 import KadehCore
 import SwiftUI
 
+/// Açılan programların yazdıkları. Ana pencereyi kalabalıklaştırmasın diye ayrı pencere.
+struct LogWindow: View {
+    let store: BottleStore
+    @AppStorage(Language.key) private var language = ""
+    @State private var shown: Run.ID?
+
+    private var run: Run? { store.runs.first { $0.id == shown } ?? store.runs.first }
+
+    var body: some View {
+        Group {
+            if let run {
+                VStack(spacing: 0) {
+                    HStack {
+                        Picker("Program", selection: .init(get: { run.id }, set: { shown = $0 })) {
+                            ForEach(store.runs) { Text("\($0.title) – \($0.summary)").tag($0.id) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        Spacer()
+                        Button(say("Finder'da Göster", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([run.logFile]) }
+                    }
+                    .padding(10)
+                    Divider()
+                    LogView(run: run)
+                }
+            } else {
+                Text(say("Açtığın programın yazdıkları burada görünür.", "Output from the program you open appears here.")).foregroundStyle(.secondary)
+            }
+        }
+        .frame(minWidth: 520, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
+        .navigationTitle(say("Kayıtlar", "Logs"))
+        .id(language)
+    }
+}
+
 /// Uzun loglarda SwiftUI metninden çok daha hafif olduğu için doğrudan NSTextView kullanır.
 struct LogView: NSViewRepresentable {
     let run: Run

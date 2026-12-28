@@ -17,11 +17,13 @@ final class LogTail: @unchecked Sendable {   // bütün durum yalnızca `queue` 
     private var stopped = false
     private var sawCrash = false
 
-    init(url: URL, maxFileSize: UInt64 = 50_000_000, onText: @escaping @Sendable (String) -> Void) throws {
+    /// `fromEnd`: dosyada zaten yazılı olanı atla.
+    init(url: URL, maxFileSize: UInt64 = 50_000_000, fromEnd: Bool = false, onText: @escaping @Sendable (String) -> Void) throws {
         self.url = url
         self.maxFileSize = maxFileSize
         self.onText = onText
         file = try FileHandle(forReadingFrom: url)
+        if fromEnd { offset = try file.seekToEnd() }
         source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: file.fileDescriptor, eventMask: [.write, .extend], queue: queue)
         source.setEventHandler { [weak self] in self?.schedule() }

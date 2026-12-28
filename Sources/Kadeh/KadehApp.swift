@@ -11,6 +11,10 @@ struct KadehApp: App {
             ContentView(store: delegate.store)
         }
         .defaultSize(width: 900, height: 600)
+        Window(say("Kayıtlar", "Logs"), id: "kayitlar") { LogWindow(store: delegate.store) }
+            .defaultSize(width: 760, height: 460)
+            .defaultLaunchBehavior(.suppressed)
+            .restorationBehavior(.disabled)
         Settings { SettingsView() }
     }
 }

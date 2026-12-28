@@ -427,7 +427,7 @@ static struct { double times[1000]; int count, fresh; double last, since; } fram
 static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
 static id (*next_drawable)(CAMetalLayer *, SEL);
 
-// Kadeh'in yazdığı küçük dosya: "<gösterge 0-3> <fps sınırı, 0 yok> <büyütme 0-3> <kare üretme 0-1> <dil: 0 Türkçe, 1 İngilizce>". Saniyede bir okunur, oyun açıkken de değişir.
+// Kadeh'in yazdığı küçük dosya (bkz. oyun.h). Saniyede bir okunur, oyun açıkken de değişir.
 static const char *settings_file;
 static _Atomic int overlay, fps_limit, generate, english;
 static _Atomic BOOL generating;  // ara kareler gerçekten gösteriliyor
@@ -435,6 +435,7 @@ static _Atomic BOOL generating;  // ara kareler gerçekten gösteriliyor
 #include "ekran-hesap.h"
 #include "kare.h"
 #include "kilit.h"
+#include "oyun.h"
 #include "bozuk-sayi.h"
 
 // Bu dosya iki adla derlenir: D3DMetal için kadeh-kopru.so, DXMT için winemetal.so.
@@ -444,17 +445,13 @@ static BOOL is_d3dmetal(void) {
 }
 
 static void read_settings(void) {
-    int shown, limit, mode, frame, language = 0;
-    FILE *file = fopen(settings_file, "r");
-    if (!file) return;
-    if (fscanf(file, "%d %d %d %d %d", &shown, &limit, &mode, &frame, &language) >= 4) {
-        overlay = shown;
-        fps_limit = limit;
-        upscale = mode >= 1 && mode <= 3 ? mode : 0;
-        english = language;
-        generate = frame && is_d3dmetal();
-    }
-    fclose(file);
+    int v[kSettings];
+    if (!read_kadeh_settings(settings_file, v)) return;
+    overlay = v[kOverlay];
+    fps_limit = v[kLimit];
+    upscale = v[kUpscale];
+    english = v[kLanguage];
+    generate = v[kFrames] && is_d3dmetal();
 }
 
 // Sınır varsa kareyi sırası gelene kadar beklet: ekran kartı ve işlemci dinlenir, fansız Mac daha geç ısınıp kısılır.

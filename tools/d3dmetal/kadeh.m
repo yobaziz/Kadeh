@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "../kopru/oyun.h"
 
 // Rosetta'ya "bu aralık Windows kodudur" der (macOS 14+). Apple'ın libd3dshared.dylib'i de aynı çağrıyı yapar.
 static int add_region(void *args) {
@@ -21,17 +22,13 @@ static int load_bridge(void *args) {
     return 0;
 }
 
-// "Büyütme" ayarı: oyun ekranın gerçek pikselinin yüzde kaçında çizsin? Kadeh'in ayar dosyasındaki üçüncü sayı (bkz. tools/kopru).
+// "Büyütme" ayarı: oyun ekranın gerçek pikselinin yüzde kaçında çizsin? (bkz. tools/kopru/oyun.h)
 static int screen_percent(void *args) {
     static const int percent[] = {100, 83, 67, 53};  // kapalı, kalite, dengeli, performans
-    int skip, mode = 0;
+    int v[kSettings] = {0};
     const char *path = getenv("KADEH_AYAR");
-    FILE *file = path ? fopen(path, "r") : NULL;
-    if (file) {
-        if (fscanf(file, "%d %d %d", &skip, &skip, &mode) != 3 || mode < 0 || mode > 3) mode = 0;
-        fclose(file);
-    }
-    *(int *)args = percent[mode];
+    if (path) read_kadeh_settings(path, v);
+    *(int *)args = percent[v[kUpscale]];
     return 0;
 }
 
