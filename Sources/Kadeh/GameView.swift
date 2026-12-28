@@ -55,6 +55,7 @@ struct GameView: View {
             }
             .frame(height: 28)
             GameSettingsView(graphics: bottle.graphics, isPlaying: playing, profile: profile)
+            if let info = GameInfo.of(game) { ReportsView(info: info, graphics: bottle.graphics) }
         }
     }
 
@@ -85,6 +86,42 @@ private struct AntiCheatNote: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(Style.small)
+    }
+}
+
+/// Önerilen çevirmen ve bilinen sorunlar. Hiçbir ayarı değiştirmez.
+private struct ReportsView: View {
+    let info: GameInfo
+    /// Bottle'ın şu anki çevirmeni.
+    let graphics: Graphics
+
+    var body: some View {
+        if let advice = info.advice {
+            Row(title: say("Önerilen çevirmen", "Suggested translator"),
+                note: advice.summary + (advice.graphics == graphics ? "" : say(". Şu an ", ". Now ") + graphics.name)) {
+                Text(advice.graphics.name).foregroundStyle(.secondary)
+            }
+            .help(say("Çevirmen Genel'den değişir ve bütün oyunları etkiler.", "The translator is changed in General and affects every game."))
+        }
+        if !info.issues.isEmpty {
+            HStack {
+                Text(say("Bilinen sorunlar", "Known issues")).fontWeight(.semibold)
+                Spacer()
+                Text(say("Kullanıcı bildirimi, İngilizce", "User reports")).font(Style.small).foregroundStyle(.secondary)
+            }
+            .frame(height: 28)
+            .padding(.top, 24)
+            ForEach(info.issues, id: \.self) { issue in
+                Divider()
+                Text(issue)
+                    .font(Style.small)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(issue)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 9)
+            }
+        }
     }
 }
 
