@@ -70,3 +70,37 @@ import Testing
     #expect(ScreenSizes.choose(full: S(1920, 1080), from: monitor) == [S(1920, 1080), S(1600, 900), S(1280, 720), S(1024, 576)])
     #expect(ScreenSizes.choose(full: S(800, 600), from: []).first == S(800, 600))
 }
+
+/// Mac'in kendi ekranında MoltenVK her karede "boy tam uymuyor" der. Oyuna bu geçmemeli, yoksa Godot oyunları
+/// (Buckshot Roulette) yüzeyi sonsuza dek baştan kurar. Gerçek hatalar ise aynen geçmeli.
+@Test func vulkanSizeWarningIsHidden() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "kadeh-vk-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let shim = URL(filePath: #filePath).appending(path: "../../../tools/vulkan/vulkan.m").standardized
+    let source = root.appending(path: "dene.m"), program = root.appending(path: "dene")
+    try """
+    #include "\(shim.path)"
+    static int answer;
+    static int reply(void) { return answer; }
+    static Function find(void *owner, const char *name) { return strcmp(name, "yok") ? (Function)reply : NULL; }
+    int main(void) {
+        device_function = find;
+        if (my_device_function(NULL, "yok") || my_device_function(NULL, "vkCreateFence") != (Function)reply) return 1;
+        int (*next)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint32_t *) = (void *)my_device_function(NULL, "vkAcquireNextImageKHR");
+        int (*next2)(void *, const void *, uint32_t *) = (void *)my_device_function(NULL, "vkAcquireNextImage2KHR");
+        int (*show)(void *, const void *) = (void *)my_device_function(NULL, "vkQueuePresentKHR");
+        int given[] = { 1000001003, 0, -1000001004, -4, 2 }, wanted[] = { 0, 0, -1000001004, -4, 2 };
+        for (int i = 0; i < 5; i++) {
+            answer = given[i];
+            if (next(0, 0, 0, 0, 0, 0) != wanted[i] || next2(0, 0, 0) != wanted[i] || show(0, 0) != wanted[i]) return 2;
+        }
+        return 0;
+    }
+    """.write(to: source, atomically: true, encoding: .utf8)
+    for command in [["/usr/bin/clang", "-w", "-framework", "Foundation", "-framework", "Metal", "-o", program.path, source.path], [program.path]] {
+        let process = try Process.run(URL(filePath: command[0]), arguments: Array(command.dropFirst()))
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+}
