@@ -76,6 +76,12 @@ Türkçe ve basit anlat. Öncelik: **önce stabilite, sonra hafiflik**. İkisi �
 - Çözüm: `Wine.fixServer`, uygulama açılınca (arka planda) ve kurulum bitince üç kopyadaki `bin/wineserver`in tek kontrolünü değiştirir: fazla bağlantı atlanır (2 bayt, 0x3f318). Baytlar uymazsa dosyaya dokunmaz; yeni dosya imzalanıp `-v` ile çalıştığını göstermeden eskisinin yerine geçmez.
 - Deneme: `tools/baglanti` (düzeltmesiz Wine'ı 1-2 saniyede çökertir). Yalnız Wine 11.16; sürüm değişince önce bununla hatanın sürdüğüne bak, sonra yeri yeniden bul.
 
+### Sahipsiz Wine süreçleri (29 Aralık 2026)
+- `wineserver` aniden kapanınca Windows süreçleri geride kalır, `wineserver -k` onları göremez. Boşta %2, bazen %100 işlemci harcarlar.
+- `closeLeftovers`: bottle boşalınca, "Durdur"dan sonra ve Kadeh açılınca (`watch` içinde) çalışır, yoklama yok. Bir süreç ancak şunların hepsi doğruysa kapanır: Kadeh'in Wine klasöründen çalışıyor, çalışma klasörü o bottle'ın içinde, 10 saniyeden eski, sunucu yok, Kadeh o bottle'da bir şey çalıştırmıyor ve 2 saniye arayla iki kez görüldü.
+- Sınır: bottle dışındaki bir klasörden açılan program ve o sırada sunucusu olan bottle'ın eski kalıntıları sayılmaz (ikincisi bottle boşalınca kapanır).
+- Elle kalıntı üretmek için sunucuyu öldürme; düzeltmesiz kopyada `tools/baglanti` çalıştırmak yeter (`leftoversAreClosed`).
+
 ### Disk
 - `du` yanıltır: APFS kopyalarını her seferinde yeniden sayar. Gerçek boy: `ATTR_CMNEXT_PRIVATESIZE` ya da silmeden önce/sonra `df`.
 - Üç Wine klasörü birlikte gerçekte ~870 MB (görünen ~2,4 GB). İndirilen arşivler kurulum bitince silinir.

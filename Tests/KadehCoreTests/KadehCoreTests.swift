@@ -653,3 +653,45 @@ func serverSurvivesNewConnections() async throws {
     #expect(run.text.contains("BITTI") && run.text.contains("hata 0") && !run.text.contains("Assertion"), "\(run.text.suffix(1500))")
     await store.stop(bottle)
 }
+
+/// `wineserver` gerçekten çöker (düzeltmesiz kopya); geride kalan süreçler kapanmalı, öbür bottle'ın açık programına dokunulmamalı.
+@MainActor @Test(.timeLimit(.minutes(4)))
+func leftoversAreClosed() async throws {
+    let root = try temporaryFolder(), files = FileManager.default, tree = root.appending(path: "wine")
+    defer { try? files.removeItem(at: root) }
+    try files.copyItem(at: Paths.standard.wine, to: tree)
+    let server = tree.appending(path: "bin/wineserver"), place = 0x3f318
+    var data = try Data(contentsOf: server)
+    data.replaceSubrange(place..<place + 5, with: [0xe8, 0xa3, 0x3b, 0x03, 0x00])
+    try data.write(to: server)
+    // Baytlar değişince imza bozulur; macOS dosyayı yine çalıştırsın.
+    let sign = try Process.run(URL(filePath: "/usr/bin/codesign"), arguments: ["--force", "--sign", "-", server.path])
+    sign.waitUntilExit()
+
+    let paths = Paths(wine: tree, dxmtWine: root.appending(path: "yok1"), d3dMetalWine: root.appending(path: "yok2"),
+                      bottles: root.appending(path: "Bottles"), logs: root.appending(path: "Logs"))
+    let store = BottleStore(paths: paths), wine = Wine(paths: paths)
+    for name in ["coken", "saglam"] { try await store.create(name) }
+    let broken = try #require(store.bottles.first { $0.name == "coken" }), healthy = try #require(store.bottles.first { $0.name == "saglam" })
+    for bottle in [broken, healthy] { try store.setGraphics(.off, for: bottle) }
+
+    let other = try store.launch(["ping", "-n", "150", "127.0.0.1"], title: "ping", in: healthy)
+    let run = try store.launch(URL(filePath: #filePath).appending(path: "../../../tools/baglanti/baglanti.exe").standardized, in: broken)
+    #expect(try await waitUntil(60) { run.text.contains("Assertion failed") }, "\(run.text.suffix(1500))")
+    try await Task.sleep(for: .seconds(11))  // yeni açılanlar kalıntı sayılmaz
+    #expect(!wine.leftovers(of: broken.url).isEmpty)
+    #expect(wine.leftovers(of: healthy.url).isEmpty)  // sunucusu çalışıyor
+
+    await store.stop(broken)
+    #expect(try await waitUntil(20) { wine.leftovers(of: broken.url).isEmpty })
+    #expect(try await waitUntil(10) { !run.isRunning })
+    #expect(other.isRunning)
+    #expect(try await wine.isRunning(healthy.url))
+
+    // Temizlikten sonra bottle yine çalışır.
+    let again = try store.launch(["cmd", "/c", "echo TAMAM"], title: "yeniden", in: broken)
+    #expect(try await waitUntil { !again.isRunning })
+    #expect(again.text.contains("TAMAM"), "\(again.text.suffix(1500))")
+    for bottle in [broken, healthy] { await store.stop(bottle) }
+    #expect(try await waitUntil(20) { store.busy.isEmpty })
+}

@@ -8,7 +8,11 @@ Kadeh ("wine glass" in Turkish) is a small Mac app for running Windows games on 
 
 ![Kadeh main window](docs/app.png)
 
-## New in 0.5.0
+## New in 0.5.1
+
+- **Leftovers are cleaned up.** If Wine crashes, Kadeh closes the pieces it leaves running, so they no longer use the processor for nothing.
+
+From 0.5.0:
 
 - **Know before you play.** Games that cannot open because of their anti-cheat are marked, with the name of the protection.
 - **Suggestions from other players.** The translator a game was reported to work with, and its known issues.
@@ -93,7 +97,7 @@ A fanless Mac slows down when it gets hot. A 45 or 30 fps limit helps in long se
 
 You need an Apple Silicon Mac with macOS 15 or later, Rosetta and about 3 GB of free space. If Rosetta is missing, Kadeh tells you how to install it. Frame generation needs macOS 26.
 
-1. Download `Kadeh-0.5.0-beta.zip` from [Releases](../../releases) and unzip it.
+1. Download `Kadeh-0.5.1-beta.zip` from [Releases](../../releases) and unzip it.
 2. Move Kadeh to Applications and open it. macOS will block it, because the app is not notarized by Apple.
 3. Open **System Settings → Privacy & Security** and click **Open Anyway**.
 4. In Kadeh, press **Start Setup**. It downloads Wine, DXMT and D3DMetal, about 470 MB in total.

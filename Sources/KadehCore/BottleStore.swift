@@ -562,7 +562,18 @@ public final class BottleStore {
                 run.tail?.stop()
                 run.tail = nil
             }
+            await closeLeftovers(of: bottle)
         }
+    }
+
+    /// Bottle boşaldıktan sonra sahipsiz kalan süreçleri kapatır; yoksa Mac açık kaldıkça boşuna işlemci harcarlar.
+    /// İki saniye arayla iki kez bakar: normal kapananlara süre tanır, o sırada açılan programa dokunmaz.
+    private func closeLeftovers(of bottle: Bottle) async {
+        let first = wine.leftovers(of: bottle.url)
+        guard !first.isEmpty else { return }
+        try? await Task.sleep(for: .seconds(2))
+        guard !isInUse(bottle), (try? await wine.isRunning(bottle.url)) == false, !isInUse(bottle) else { return }
+        for process in first.intersection(wine.leftovers(of: bottle.url)) { kill(process.id, SIGKILL) }
     }
 
     private func trimRuns(of bottle: String) {

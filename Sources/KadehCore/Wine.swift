@@ -144,6 +144,46 @@ struct Wine: Sendable {
         return process.terminationStatus == 0
     }
 
+    struct WineProcess: Hashable {
+        let id: pid_t
+        let started: UInt64
+    }
+
+    /// `wineserver` aniden kapanınca geride kalan, artık hiçbir işe yaramayan Windows süreçleri. Bottle'ın sunucusu çalışıyorsa hep boştur.
+    /// Bir süreç ancak Kadeh'in Wine klasöründen çalışıyor, bottle'ın içinde duruyor ve en az 10 saniyedir açıksa sayılır.
+    func leftovers(of prefix: URL) -> Set<WineProcess> {
+        func real(_ path: String) -> String? {
+            guard let full = realpath(path, nil) else { return nil }
+            defer { free(full) }
+            return String(cString: full)
+        }
+        var info = stat()
+        guard let folder = real(prefix.path), stat(folder, &info) == 0 else { return [] }
+        // Sunucu, bottle'ın disk numaralarını taşıyan bir klasörde çalışır (Wine, server/request.c).
+        let serverFolder = "/server-\(String(info.st_dev, radix: 16))-\(String(info.st_ino, radix: 16))"
+        let trees = [paths.wine, paths.dxmtWine, paths.d3dMetalWine].compactMap { real($0.path) }.map { $0 + "/" }
+
+        var ids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
+        let count = proc_listallpids(&ids, Int32(ids.count * MemoryLayout<pid_t>.size))
+        guard count > 0 else { return [] }
+        var found = Set<WineProcess>()
+        for id in ids.prefix(Int(count)) where id > 0 {
+            var place = proc_vnodepathinfo(), basic = proc_bsdinfo()
+            let placeSize = Int32(MemoryLayout<proc_vnodepathinfo>.size), basicSize = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(id, PROC_PIDVNODEPATHINFO, 0, &place, placeSize) == placeSize else { continue }
+            let current = withUnsafeBytes(of: &place.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            if current.hasSuffix(serverFolder) { return [] }
+            guard current == folder || current.hasPrefix(folder + "/") else { continue }
+            var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+            let length = proc_pidpath(id, &buffer, UInt32(buffer.count))
+            guard length > 0, trees.contains(where: String(decoding: buffer.prefix(Int(length)), as: UTF8.self).hasPrefix),
+                  proc_pidinfo(id, PROC_PIDTBSDINFO, 0, &basic, basicSize) == basicSize,
+                  basic.pbi_uid == getuid(), Date.now.timeIntervalSince1970 - Double(basic.pbi_start_tvsec) >= 10 else { continue }
+            found.insert(WineProcess(id: id, started: basic.pbi_start_tvsec * 1_000_000 + basic.pbi_start_tvusec))
+        }
+        return found
+    }
+
     var server: URL { paths.wine.appending(path: "bin/wineserver") }
 
     private var gameSettings: URL { paths.bottles.appending(path: ".oyun-ayari") }
